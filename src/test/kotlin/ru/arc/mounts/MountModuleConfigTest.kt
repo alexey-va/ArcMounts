@@ -13,6 +13,22 @@ import java.nio.file.Files
 import java.time.Duration
 
 class MountModuleConfigTest : StringSpec({
+    "new module generations pick up new movement timing and rider settings" {
+        fun settings(turn: String, timeout: String, pitch: Double) = MountModuleConfig(TestConfig(mapOf(
+            "movement" to mapOf("turn-time" to turn),
+            "safety" to mapOf("idle-timeout" to timeout),
+            "rider-view" to mapOf("hide-at-pitch" to pitch),
+        )))
+        val before = settings("120ms", "2m", 35.0)
+        val after = settings("0ms", "5m", 42.0)
+        before.motionTiming.turnTime shouldBe Duration.ofMillis(120)
+        before.idleTimeout shouldBe Duration.ofMinutes(2)
+        before.hideFlyingMountPitch shouldBe 35.0
+        after.motionTiming.turnTime shouldBe Duration.ZERO
+        after.idleTimeout shouldBe Duration.ofMinutes(5)
+        after.hideFlyingMountPitch shouldBe 42.0
+    }
+
     "localized messages fall back to Russian and keep dynamic values literal" {
         val config = MountModuleConfig(
             TestConfig(mapOf("messages" to mapOf("welcome" to "<green>Добро пожаловать: <name>"))),

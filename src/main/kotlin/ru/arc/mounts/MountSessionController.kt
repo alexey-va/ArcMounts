@@ -724,8 +724,7 @@ class MountSessionController internal constructor(
 
     private fun updateRiderMountVisibility(player: Player, entity: LivingEntity, session: MountSession) {
         val config = configProvider()
-        val appearanceScale =
-            session.definition.effectiveAppearance(session.settings.scaleMultiplier, session.settings.skin).scale
+        val appearanceScale = session.settings.appearanceScale(session.definition.appearance)
         val (hideAtPitch, showAtPitch) =
             riderViewPitchThresholds(
                 appearanceScale,

@@ -57,34 +57,36 @@ open class MountModuleConfig(private val config: Config) {
     open val purchasesEnabled: Boolean get() = config.bool("purchases-enabled", false)
     open val quickSummonSneakSwapHands: Boolean get() = config.bool("quick-summon.sneak-swap-hands", true)
     open val quickSummonWhistle: Boolean get() = config.bool("quick-summon.whistle", true)
-    open val idleTimeout: Duration get() = config.duration("safety.idle-timeout", Duration.ofMinutes(5))
+    open val idleTimeout: Duration by lazy { config.duration("safety.idle-timeout", Duration.ofMinutes(5)) }
     open val summonCooldown: Duration get() = config.duration("safety.summon-cooldown", Duration.ofSeconds(2))
     open val riderKnockoffDamage: Double get() = config.double("safety.rider-knockoff-damage", 6.0)
     open val doubleSneakWindow: Duration get() = config.duration("controls.double-sneak-window", Duration.ofMillis(450))
     open val descendingHintCooldown: Duration get() = config.duration("controls.hint-cooldown", Duration.ofSeconds(5))
     open val passengerCarrierScale: Double get() = config.double("passengers.carrier-scale", 0.8)
     open val passengerCarrierYawOffset: Double get() = config.double("passengers.carrier-yaw-offset", 90.0)
-    open val hideFlyingMountFromRider: Boolean get() = config.bool("rider-view.hide-flying-mount", true)
-    open val hideFlyingMountPitch: Double get() = config.double("rider-view.hide-at-pitch", 35.0)
-    open val showFlyingMountPitch: Double get() = config.double("rider-view.show-at-pitch", 20.0)
-    open val walkingSpeedScale: Double get() = config.double("movement.walking-speed-scale", 0.16)
-    open val flyingSpeedScale: Double get() = config.double("movement.flying-speed-scale", 0.55)
-    open val swimmingSpeedScale: Double get() = config.double("movement.swimming-speed-scale", 0.45)
-    open val motionTiming: MountMotionTiming
-        get() =
-            MountMotionTiming(
-                accelerationTime = config.duration("movement.acceleration-time", Duration.ZERO),
-                decelerationTime = config.duration("movement.deceleration-time", Duration.ZERO),
-                turnTime = config.duration("movement.turn-time", Duration.ZERO),
-            )
-    open val sprintMultiplier: Double get() = config.double("movement.sprint-multiplier", 1.15)
-    open val jumpVelocity: Double get() = config.double("movement.jump-velocity", 0.5)
-    open val verticalSpeedRatio: Double get() = config.double("movement.vertical-speed-ratio", 0.75)
-    open val maximumVerticalSpeed: Double get() = config.double("movement.maximum-vertical-speed", 0.5)
-    open val flightPitchInfluence: Double get() = config.double("movement.flight-pitch-influence", 0.65)
-    open val maximumSpeedBlocksPerTick: Double get() = config.double("movement.maximum-speed-blocks-per-tick", 1.05)
-    open val maximumHeightAboveWorld: Int get() = config.integer("movement.maximum-height-above-world", 32)
-    open val compensateAirborneMining: Boolean get() = config.bool("movement.compensate-airborne-mining", true)
+
+    // Reload replaces the entire config. Only passenger seats have a separate live reader.
+    open val hideFlyingMountFromRider: Boolean = config.bool("rider-view.hide-flying-mount", true)
+    open val hideFlyingMountPitch: Double = config.double("rider-view.hide-at-pitch", 35.0)
+    open val showFlyingMountPitch: Double = config.double("rider-view.show-at-pitch", 20.0)
+    open val walkingSpeedScale: Double = config.double("movement.walking-speed-scale", 0.16)
+    open val flyingSpeedScale: Double = config.double("movement.flying-speed-scale", 0.55)
+    open val swimmingSpeedScale: Double = config.double("movement.swimming-speed-scale", 0.45)
+    open val motionTiming: MountMotionTiming by lazy {
+        MountMotionTiming(
+            accelerationTime = config.duration("movement.acceleration-time", Duration.ZERO),
+            decelerationTime = config.duration("movement.deceleration-time", Duration.ZERO),
+            turnTime = config.duration("movement.turn-time", Duration.ZERO),
+        )
+    }
+    open val sprintMultiplier: Double = config.double("movement.sprint-multiplier", 1.15)
+    open val jumpVelocity: Double = config.double("movement.jump-velocity", 0.5)
+    open val verticalSpeedRatio: Double = config.double("movement.vertical-speed-ratio", 0.75)
+    open val maximumVerticalSpeed: Double = config.double("movement.maximum-vertical-speed", 0.5)
+    open val flightPitchInfluence: Double = config.double("movement.flight-pitch-influence", 0.65)
+    open val maximumSpeedBlocksPerTick: Double = config.double("movement.maximum-speed-blocks-per-tick", 1.05)
+    open val maximumHeightAboveWorld: Int = config.integer("movement.maximum-height-above-world", 32)
+    open val compensateAirborneMining: Boolean = config.bool("movement.compensate-airborne-mining", true)
     open val postFlightSlowFalling: Duration get() = config.duration("safety.post-flight-slow-falling", Duration.ofSeconds(8))
     open val backCommand: String get() = config.string("gui.back-command", "m").trim().removePrefix("/")
     open val listTitle: String get() = config.string("gui.list-title", "<#20252b><bold>Коллекция маунтов</bold>")

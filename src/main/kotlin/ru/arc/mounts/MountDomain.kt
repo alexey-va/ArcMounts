@@ -672,6 +672,9 @@ data class MountRuntimeSettings(
     val abilityUpgrades: List<MountAbilityUpgradeDefinition>,
     val riderViewAutoHide: Boolean = false,
 ) {
+    // Spawn and live changes validate the full appearance. A view update only needs its scale.
+    internal fun appearanceScale(default: MountAppearance): Double = (skin?.appearance ?: default).scale * scaleMultiplier
+
     init {
         require(speed.isFinite() && speed > 0.0) { "Mount runtime speed must be positive and finite" }
         require(walkingStepHeight.isFinite() && walkingStepHeight in 0.6..4.0) {

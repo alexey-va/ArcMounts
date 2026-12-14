@@ -6,6 +6,7 @@ import ru.arc.core.LifecycleTaskScope
 import ru.arc.core.TaskScheduler
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.Arrays
 import java.util.logging.Level
 import java.util.logging.Logger
 
@@ -27,7 +28,8 @@ internal class MountPassengerSettings(
     )
 
     @Volatile private var snapshot = Snapshot(fallback)
-    private var lastContent: String? = null
+    private var lastContent: ByteArray? = null
+    private val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
     private var lastFailure: String? = null
     private var scope: LifecycleTaskScope? = null
 
@@ -48,13 +50,27 @@ internal class MountPassengerSettings(
         scope = null
     }
 
+    // A replacement may have the same size and timestamp. Compare every byte, without
+    // allocating and decoding the whole catalog on each unchanged poll.
+    private fun unchanged(path: Path, expected: ByteArray): Boolean = Files.newInputStream(path).use { input ->
+        var offset = 0
+        while (offset < expected.size) {
+            val count = input.read(buffer)
+            if (count < 0 || count > expected.size - offset ||
+                !Arrays.equals(buffer, 0, count, expected, offset, offset + count)
+            ) return false
+            offset += count
+        }
+        input.read() == -1
+    }
+
     /** Called only off the gameplay thread. Invalid edits retain the entire last good snapshot. */
     internal fun refresh() {
         try {
             val path = ConfigManager.moduleYamlPath(dataPath, "mounts.yml")
-            val content = Files.readString(path)
-            if (content == lastContent) return
-            val yaml = YamlConfiguration().also { it.loadFromString(content) }
+            if (lastContent?.let { unchanged(path, it) } == true) return
+            val content = Files.readAllBytes(path)
+            val yaml = YamlConfiguration().also { it.loadFromString(content.decodeToString(throwOnInvalidSequence = true)) }
             val section = requireNotNull(yaml.getConfigurationSection("passengers")) { "Missing passengers section" }
             fun settings(prefix: String, defaults: MountPassengerSeatSettings): MountPassengerSeatSettings {
                 fun number(key: String, default: Double, range: ClosedFloatingPointRange<Double>): Double {

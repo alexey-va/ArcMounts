@@ -312,6 +312,18 @@ class MountSessionControllerTest : StringSpec({
         nextRiderMountHidden(false, true, 90.0f, 35.0f, 20.0f) shouldBe false
     }
 
+    "rider view follows live size and skin changes at the same thresholds as the applied appearance" {
+        val base = MountAppearance(scale = 1.0)
+        val giant = MountSkinDefinition("giant", "Giant", "BEE_SPAWN_EGG", null, MountAppearance(scale = 2.5))
+        val regular = MountRuntimeSettings(.1, 1.0, 1.0, 1.0, 1.0, null, false, emptyList())
+        val large = regular.copy(scaleMultiplier = 2.0)
+        val scaledSkin = large.copy(skin = giant)
+        regular.appearanceScale(base) shouldBe 1.0
+        large.appearanceScale(base) shouldBe 2.0
+        scaledSkin.appearanceScale(base) shouldBe 5.0
+        scaledSkin.copy(skin = null).appearanceScale(base) shouldBe 2.0
+    }
+
     "giant mounts leave the rider view sooner than regular mounts" {
         riderViewPitchThresholds(1.0, 35.0f, 20.0f) shouldBe (35.0f to 20.0f)
         riderViewPitchThresholds(2.0, 35.0f, 20.0f) shouldBe (10.0f to -5.0f)
