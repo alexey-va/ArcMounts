@@ -106,6 +106,10 @@ All access, ownership and settings use only `arc.mounts.*`:
 
 The command surface is deliberately unified:
 
+- `/mount admin` — catalog and active rides for online administrators and the local console.
+  `/mount admin help` shows the full list of available actions.
+- `/mount debug` — local console only, including when the module is disabled.
+  Reports runtime readiness, purchases, transfers and ride counts without looking up players.
 - `/mount admin summon <mount> [level] [skin]` — short test ride using the
   selected configured level, never an arbitrary raw speed;
 - `/mount admin grant <level|skin|glow|ability|size> <player> <mount> [value]` — grant an

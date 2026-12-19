@@ -64,6 +64,7 @@ class MountTransferController(
     private val ownsQueue = queue == null
     private val work = queue ?: BudgetedTaskQueue(scope)
     private val delivering = mutableSetOf<UUID>()
+    internal val deliveryCount: Int get() = delivering.size
     private val flow = MountTransferFlow(store, ownership, ledger, { scope.runSync(it) }, otherBusy)
     val detailSlot get() = config.detailSlot
 

@@ -2,6 +2,8 @@ package ru.arc.mounts
 
 import org.bukkit.command.Command
 import org.bukkit.command.CommandSender
+import org.bukkit.command.ConsoleCommandSender
+import org.bukkit.command.RemoteConsoleCommandSender
 import org.bukkit.command.TabExecutor
 import org.bukkit.entity.Player
 import ru.arc.core.TaskScheduler
@@ -17,6 +19,7 @@ class MountCommand(
     private val sessions: MountSessionController,
     private val scheduler: TaskScheduler,
     private val openMenu: (Player) -> Unit,
+    private val debugSnapshot: () -> String,
     private val openOwned: (Player) -> Unit = openMenu,
     private val openShop: (Player) -> Unit = openMenu,
     private val openUpgrades: (Player) -> Unit = openOwned,
@@ -25,6 +28,7 @@ class MountCommand(
     private val packMount: (Player, String) -> Unit = { player, _ -> openMenu(player) },
 ) : TabExecutor {
     override fun onCommand(sender: CommandSender, command: Command, label: String, args: Array<out String>): Boolean {
+        if (sender.handleMountDebug(args, debugSnapshot)) return true
         if (sender is Player && !sender.hasPermission("arc.mounts.use")) {
             sender.sendMessage(MountText.noPermissions()); return true
         }
@@ -42,7 +46,11 @@ class MountCommand(
             }
             "help" -> sendHelp(sender, label)
             "admin" -> {
-                if (!sender.hasPermission(ADMIN_PERMISSION)) {
+                if (args.size == 1 && sender.canViewMountAdmin()) {
+                    showOverview(sender)
+                    return true
+                }
+                if (args.size == 1 || !sender.hasPermission(ADMIN_PERMISSION)) {
                     sender.sendMessage(MountText.noPermissions())
                     return true
                 }
@@ -69,7 +77,7 @@ class MountCommand(
             "revoke-all" -> revokeAll(sender, label, args.drop(1))
             "grant" -> mutateOwnership(sender, label, args.drop(1), granting = true)
             "revoke" -> mutateOwnership(sender, label, args.drop(1), granting = false)
-            else -> sendAdminHelp(sender, label)
+            else -> sendAdminHelp(sender)
         }
     }
 
@@ -333,19 +341,30 @@ class MountCommand(
         return onlineId?.let { CompletableFuture.completedFuture(it) } ?: ownership.resolveUniqueId(playerName)
     }
 
+    private fun showOverview(sender: CommandSender) {
+        sender.sendMessage(TextUtils.mm(
+            "<gold>Маунты <gray>· <white>В каталоге — ${catalog().all.size}. Поездок — ${sessions.activeSessionCount()}.", true,
+        ))
+        if (!sender.hasPermission(ADMIN_PERMISSION)) return
+        if (sender is Player) sender.sendMessage(TextUtils.mm("<yellow>/mount admin summon маунт <gray>— пробная поездка", true))
+        sender.sendMessage(TextUtils.mm("<yellow>/mount admin help <gray>— выдача и отзыв прав", true))
+    }
+
     private fun sendHelp(sender: CommandSender, label: String) {
         sender.sendMessage(TextUtils.mm("<gold>/$label <gray>— открыть коллекцию маунтов", true))
         sender.sendMessage(TextUtils.mm("<gold>/$label menu <gray>— открыть коллекцию", true))
         sender.sendMessage(TextUtils.mm(config().message("player-command-help", "<#92bed8>/mount shop <#e6fff3>— покупки у торговца на спавне; <#92bed8>/mount upgrades <#e6fff3>— развитие; <#92bed8>/mount trade <#e6fff3>— передача и перепродажа.")))
-        if (sender.hasPermission(ADMIN_PERMISSION)) sendAdminHelp(sender, label)
+        if (sender.canViewMountAdmin()) sender.sendMessage(TextUtils.mm("<yellow>/mount admin <gray>— сводка и команды", true))
     }
 
-    private fun sendAdminHelp(sender: CommandSender, label: String) {
-        sender.sendMessage(TextUtils.mm("<yellow>/$label admin summon <маунт> [уровень] [облик]", true))
-        sender.sendMessage(TextUtils.mm("<yellow>/$label admin grant-all <игрок> <gray>— выдать всех маунтов и все улучшения", true))
-        sender.sendMessage(TextUtils.mm("<yellow>/$label admin revoke-all [игрок] <gray>— отозвать прямые права маунтов", true))
-        sender.sendMessage(TextUtils.mm("<yellow>/$label admin grant <level|skin|glow|ability|size> <игрок> <маунт> [значение]", true))
-        sender.sendMessage(TextUtils.mm("<yellow>/$label admin revoke <level|skin|glow|ability|size> <игрок> <маунт> [значение]", true))
+    private fun sendAdminHelp(sender: CommandSender) {
+        if (sender is Player) sender.sendMessage(TextUtils.mm("<yellow>/mount admin summon маунт [уровень] [облик]", true))
+        val target = if (sender is Player) "[ник]" else "ник"
+        sender.sendMessage(TextUtils.mm("<yellow>/mount admin grant-all ник <gray>— всё с улучшениями", true))
+        sender.sendMessage(TextUtils.mm("<yellow>/mount admin revoke-all $target <gray>— снять прямые права", true))
+        sender.sendMessage(TextUtils.mm("<yellow>/mount admin grant тип ник маунт [значение]", true))
+        sender.sendMessage(TextUtils.mm("<yellow>/mount admin revoke тип ник маунт [значение]", true))
+        sender.sendMessage(TextUtils.mm("<gray>Типы — level, skin, ability, size. Без значения — glow.", true))
     }
 
     private fun sendMutationHelp(sender: CommandSender, label: String, action: String) {
@@ -358,17 +377,18 @@ class MountCommand(
         alias: String,
         args: Array<out String>,
     ): List<String> {
-        if (args.isEmpty() || !sender.hasPermission("arc.mounts.use")) return emptyList()
+        if (args.isEmpty() || (!sender.isLocalMountConsole() && !sender.hasPermission("arc.mounts.use"))) return emptyList()
         if (args.size == 1) {
             return buildList {
                 add("help")
                 if (sender is Player) addAll(listOf("menu", "shop", "owned", "upgrades", "trade", "view", "pack"))
-                if (sender.hasPermission(ADMIN_PERMISSION)) add("admin")
+                if (sender.canViewMountAdmin()) add("admin")
+                if (sender.isLocalMountConsole()) add("debug")
             }.matching(args[0])
         }
         if (args.size == 2 && sender is Player && args[0].lowercase(Locale.ROOT) in listOf("view", "pack")) return catalog().all.map { it.id }.matching(args[1])
         if (!args[0].equals("admin", ignoreCase = true) || !sender.hasPermission(ADMIN_PERMISSION)) return emptyList()
-        if (args.size == 2) return (listOf("grant-all", "revoke-all", "grant", "revoke") +
+        if (args.size == 2) return (listOf("grant-all", "revoke-all", "grant", "revoke", "help") +
             if (sender is Player) listOf("summon") else emptyList()).matching(args[1])
         return when (args[1].lowercase(Locale.ROOT)) {
             "summon" -> if (sender is Player) completeSummon(args) else emptyList()
@@ -425,7 +445,6 @@ class MountCommand(
     private class PlayerNotFoundException(playerName: String) : RuntimeException(playerName)
 
     companion object {
-        private const val ADMIN_PERMISSION = "arc.mounts.admin"
         private val ADMIN_KINDS = listOf("ability", "glow", "level", "size", "skin")
         private val PLAYER_NAME = Regex("[A-Za-z0-9_]{3,16}")
     }
@@ -441,3 +460,42 @@ private fun <T> failedFuture(failure: Throwable): CompletableFuture<T> = Complet
 
 private fun Collection<String>.matching(prefix: String): List<String> =
     filter { it.startsWith(prefix, ignoreCase = true) }.sorted()
+
+private const val ADMIN_PERMISSION = "arc.mounts.admin"
+
+private fun CommandSender.isLocalMountConsole() = this is ConsoleCommandSender && this !is RemoteConsoleCommandSender
+
+private fun CommandSender.canViewMountAdmin() = isLocalMountConsole() ||
+    this is Player && isOnline && hasPermission("arc.mounts.use") && hasPermission(ADMIN_PERMISSION)
+
+private fun CommandSender.handleMountDebug(args: Array<out String>, snapshot: () -> String): Boolean {
+    if (args.firstOrNull().equals("debug", true)) {
+        if (isLocalMountConsole() && args.size == 1) sendMessage(snapshot())
+        return true
+    }
+    return (args.firstOrNull().equals("admin", true) || args.firstOrNull().equals("help", true)) &&
+        args.getOrNull(1).equals("debug", true)
+}
+
+internal class UnavailableMountCommand(private val module: MountModule) : TabExecutor {
+    override fun onCommand(sender: CommandSender, command: Command, label: String, args: Array<out String>): Boolean {
+        if (sender.handleMountDebug(args, module::debugSnapshot)) return true
+        val reason = if (args.singleOrNull().equals("admin", true) && sender.canViewMountAdmin()) {
+            when (module.stage()) {
+                "starting" -> "Маунты ещё загружаются."
+                "disabled" -> "Маунты отключены в настройках."
+                "ownership_migration" -> "Перенос прав на маунтов ещё не завершён."
+                "ownership_unavailable" -> "Сервис прав на маунтов недоступен."
+                else -> null
+            }
+        } else null
+        sender.sendMessage(TextUtils.mm("<red>" + (reason ?: "Маунты сейчас недоступны."), true))
+        return true
+    }
+
+    override fun onTabComplete(sender: CommandSender, command: Command, alias: String, args: Array<out String>): List<String> =
+        if (args.size == 1) buildList {
+            if (sender.canViewMountAdmin()) add("admin")
+            if (sender.isLocalMountConsole()) add("debug")
+        }.matching(args[0]) else emptyList()
+}

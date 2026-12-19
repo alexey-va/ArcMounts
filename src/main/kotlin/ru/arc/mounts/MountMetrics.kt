@@ -30,17 +30,15 @@ internal class MountTechnicalMetrics(private val scope: ArcMetricsScope?) : Auto
         purchasesEnabled: Boolean,
         catalogSize: Int,
         activeSessions: Int,
-        records: List<MountPurchaseJournalRecord>,
+        counts: MountPurchaseStatusCounts?,
     ) {
         this.enabled?.set(if (enabled) 1.0 else 0.0)
         this.purchasesEnabled?.set(if (purchasesEnabled) 1.0 else 0.0)
         catalogEntries?.set(catalogSize.toDouble())
         this.activeSessions?.set(activeSessions.toDouble())
-        unresolvedPurchases?.set(
-            records.count { !it.status.terminal || it.status == MountPurchaseJournalStatus.MANUAL_REVIEW }.toDouble(),
-        )
+        unresolvedPurchases?.set((counts?.unresolved ?: 0).toDouble())
         MountPurchaseJournalStatus.entries.forEach { status ->
-            journalRecords[status]?.set(records.count { it.status == status }.toDouble())
+            journalRecords[status]?.set((counts?.count(status) ?: 0).toDouble())
         }
     }
 

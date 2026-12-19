@@ -122,13 +122,35 @@ interface MountPurchaseJournal {
         }
 }
 
+/** Built by the journal writer together with the per-player locks, after compaction. */
+internal class MountPurchaseStatusCounts(records: List<MountPurchaseJournalRecord>) {
+    private val byStatus = IntArray(MountPurchaseJournalStatus.entries.size)
+    private val pendingPlayers = hashSetOf<String>()
+    val unresolved: Int
+
+    init {
+        var pending = 0
+        for (record in records) {
+            byStatus[record.status.ordinal]++
+            if (!record.status.terminal || record.status == MountPurchaseJournalStatus.MANUAL_REVIEW) {
+                pending++
+                pendingPlayers.add(record.playerId)
+            }
+        }
+        unresolved = pending
+    }
+
+    fun count(status: MountPurchaseJournalStatus): Int = byStatus[status.ordinal]
+    fun hasOpenPurchase(playerId: UUID): Boolean = playerId.toString() in pendingPlayers
+}
+
 class FileMountPurchaseJournal(
     private val path: Path,
     private val gson: Gson = MountJson.prettyGson,
     private val writer: BoundedAsyncExecutor? = null,
 ) : MountPurchaseJournal {
     private val recordsById = linkedMapOf<String, MountPurchaseJournalRecord>()
-    @Volatile private var published = JournalView(emptyList(), emptySet())
+    @Volatile private var published = JournalView(emptyList())
     private val file = AtomicFileStore(
         root = requireNotNull(path.toAbsolutePath().normalize().parent),
         relativePath = Path.of(path.fileName.toString()),
@@ -149,7 +171,9 @@ class FileMountPurchaseJournal(
 
     override fun records(): List<MountPurchaseJournalRecord> = published.records
 
-    override fun hasOpenPurchase(playerId: UUID): Boolean = playerId.toString() in published.pendingPlayers
+    internal val statusCounts: MountPurchaseStatusCounts get() = published.counts
+
+    override fun hasOpenPurchase(playerId: UUID): Boolean = statusCounts.hasOpenPurchase(playerId)
 
     override fun persistAsync(record: MountPurchaseJournalRecord): CompletableFuture<Boolean> =
         writer?.submit { persist(record) } ?: super.persistAsync(record)
@@ -191,13 +215,12 @@ class FileMountPurchaseJournal(
         }.isSuccess
     }
 
-    private data class JournalView(val records: List<MountPurchaseJournalRecord>, val pendingPlayers: Set<String>)
+    private class JournalView(val records: List<MountPurchaseJournalRecord>) {
+        val counts = MountPurchaseStatusCounts(records)
+    }
 
     private fun publish() {
-        val snapshot = recordsById.values.toList()
-        published = JournalView(snapshot, snapshot.asSequence()
-            .filter { !it.status.terminal || it.status == MountPurchaseJournalStatus.MANUAL_REVIEW }
-            .map(MountPurchaseJournalRecord::playerId).toSet())
+        published = JournalView(java.util.List.copyOf(recordsById.values))
     }
 
     private fun load() {

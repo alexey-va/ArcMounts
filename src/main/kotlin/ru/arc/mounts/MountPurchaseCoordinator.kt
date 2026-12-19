@@ -48,6 +48,7 @@ class MountPurchaseCoordinator(
     },
 ) {
     private val activePurchases = ConcurrentHashMap.newKeySet<UUID>()
+    internal val activeCount: Int get() = activePurchases.size
     @Volatile private var closed = false
 
     fun purchaseLevel(

@@ -3,9 +3,6 @@ package ru.arc.mounts
 import net.luckperms.api.LuckPerms
 import org.bukkit.Bukkit
 import org.bukkit.Material
-import org.bukkit.command.Command
-import org.bukkit.command.CommandSender
-import org.bukkit.command.TabExecutor
 import org.bukkit.entity.EntityType
 import org.bukkit.entity.Player
 import org.bukkit.inventory.ItemStack
@@ -17,6 +14,7 @@ import ru.arc.core.BudgetedTaskQueue
 import ru.arc.config.ConfigManager
 import ru.arc.paper.api.ArcRedisService
 import ru.arc.onetime.OneTimeUseLedger
+import ru.arc.observability.StructuredDebugLine
 import ru.arc.paper.menu.PaperMenuRuntime
 import ru.arc.paper.redis.PaperRedisClient
 import ru.arc.mounts.api.ArcMountConfiguration
@@ -45,7 +43,7 @@ internal class MountModule(
     @Volatile private var config: MountModuleConfig? = null
     @Volatile private var catalog: MountCatalog? = null
     private var ownership: MountOwnership? = null
-    private var journal: MountPurchaseJournal? = null
+    private var journal: FileMountPurchaseJournal? = null
     private var purchases: MountPurchaseCoordinator? = null
     private var sessions: MountSessionController? = null
     private var questEligibility: AutoCloseable? = null
@@ -424,6 +422,7 @@ internal class MountModule(
                 sessions = controller,
                 scheduler = scheduler,
                 openMenu = guiController::openList,
+                debugSnapshot = ::debugSnapshot,
                 openOwned = guiController::openOwned,
                 openShop = guiController::openShop,
                 openUpgrades = guiController::openUpgrades,
@@ -443,21 +442,52 @@ internal class MountModule(
 
     private fun bindUnavailableCommands() {
         plugin.getCommand("mount")?.apply {
-            setExecutor(UnavailableMountCommand)
-            tabCompleter = UnavailableMountCommand
+            val unavailable = UnavailableMountCommand(this@MountModule)
+            setExecutor(unavailable)
+            tabCompleter = unavailable
         }
+    }
+
+    internal fun stage(): String {
+        val settings = config
+        return when {
+            closed -> "closed"
+            settings == null -> "starting"
+            !settings.enabled -> "disabled"
+            !settings.ownershipMigrationComplete -> "ownership_migration"
+            ownership == null -> "ownership_unavailable"
+            !isModuleActive() -> "not_started"
+            else -> "ready"
+        }
+    }
+
+    internal fun debugSnapshot(): String {
+        val stage = stage()
+        val stats = journal?.statusCounts
+        return StructuredDebugLine("ARCMOUNTS_DEBUG").line(
+            "version" to plugin.pluginMeta.version, "ready" to (stage == "ready"), "stage" to stage,
+            "catalog" to (catalog?.all?.size ?: "unavailable"),
+            "rides" to (sessions?.activeSessionCount() ?: "unavailable"),
+            "ownership" to (ownership != null), "quest_hook" to (questEligibility != null),
+            "care_redis" to (redisClient?.isConnected() ?: "unavailable"),
+            "purchases_enabled" to (config?.takeIf { purchases != null }?.purchasesEnabled ?: "unavailable"),
+            "purchase_locks" to (purchases?.activeCount ?: "unavailable"),
+            "purchase_pending" to (stats?.unresolved ?: "unavailable"),
+            "manual_review" to (stats?.count(MountPurchaseJournalStatus.MANUAL_REVIEW) ?: "unavailable"),
+            "transfers_enabled" to (transferConfig?.takeIf { isModuleActive() }?.enabled ?: "unavailable"),
+            "transfers_ready" to (transfers != null), "delivering" to (transfers?.deliveryCount ?: "unavailable"),
+        )
     }
 
     internal fun publishMetrics() {
         val loadedConfig = config
         val loadedCatalog = catalog
-        val records = journal?.records().orEmpty()
         metrics.publish(
             enabled = loadedConfig?.enabled == true,
             purchasesEnabled = loadedConfig?.purchasesEnabled == true,
             catalogSize = loadedCatalog?.all?.size ?: 0,
             activeSessions = sessions?.activeSessionCount() ?: 0,
-            records = records,
+            counts = journal?.statusCounts,
         )
     }
 
@@ -507,23 +537,4 @@ internal class MountModule(
             }
         }
     }
-}
-
-private object UnavailableMountCommand : TabExecutor {
-    override fun onCommand(
-        sender: CommandSender,
-        command: Command,
-        label: String,
-        args: Array<out String>,
-    ): Boolean {
-        sender.sendMessage(TextUtils.mm("<red>Маунты сейчас недоступны.", true))
-        return true
-    }
-
-    override fun onTabComplete(
-        sender: CommandSender,
-        command: Command,
-        alias: String,
-        args: Array<out String>,
-    ): List<String> = emptyList()
 }

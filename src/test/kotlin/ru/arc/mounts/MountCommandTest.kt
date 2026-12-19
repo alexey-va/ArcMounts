@@ -11,6 +11,13 @@ import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer
 import org.bukkit.Server
 import org.bukkit.command.Command
 import org.bukkit.command.CommandSender
+import org.bukkit.command.ConsoleCommandSender
+import org.bukkit.command.RemoteConsoleCommandSender
+import org.bukkit.command.BlockCommandSender
+import org.bukkit.plugin.java.JavaPlugin
+import ru.arc.core.BoundedAsyncExecutor
+import ru.arc.mounts.api.ArcMountConfiguration
+import java.nio.file.Files
 import org.bukkit.entity.Player
 import ru.arc.core.TestTaskScheduler
 import java.util.UUID
@@ -19,6 +26,88 @@ import java.util.concurrent.CompletableFuture
 class MountCommandTest : StringSpec({
     val mount = testMount()
     val catalog = MountCatalog(listOf(mount))
+
+    "only the local console can request debug, even before the mount module is ready" {
+        val fixture = commandFixture(catalog, admin = true)
+        val command = fixture.bukkitCommand
+        val player = fixture.player
+        every { player.isOp } returns true
+        every { fixture.sessions.activeSessionCount() } returns 3
+        val user = commandFixture(catalog).player
+        val offline = commandFixture(catalog, admin = true).player
+        every { offline.isOnline } returns false
+        val remote = mockk<RemoteConsoleCommandSender>(relaxed = true)
+        val block = mockk<BlockCommandSender>(relaxed = true)
+        for (sender in listOf(remote, block)) every { sender.hasPermission(any<String>()) } returns true
+        val console = fixture.console
+        val worker = BoundedAsyncExecutor("mount-command-test", 1, 8)
+        val root = Files.createTempDirectory("mount-command-test")
+        try {
+            val plugin = mockk<JavaPlugin> { every { pluginMeta.version } returns "test" }
+            val host = mockk<ArcMountConfiguration> { every { dataPath() } returns root }
+            val module = MountModule(plugin, host, fixture.scheduler, { null }, MountTechnicalMetrics(null),
+                mockk(), mockk(), worker)
+            val inactive = UnavailableMountCommand(module)
+            for (sender in listOf(player, user, offline, remote, block, console)) {
+                val messages = mutableListOf<String>()
+                every { sender.sendMessage(any<Component>()) } answers {
+                    messages += PlainTextComponentSerializer.plainText().serialize(firstArg())
+                }
+                every { sender.sendMessage(any<String>()) } answers { messages += firstArg<String>() }
+                for (handler in listOf(fixture.command, inactive)) {
+                    fun execute(vararg args: String) = handler.onCommand(sender, command, "mount", args)
+                    fun complete(vararg args: String) = handler.onTabComplete(sender, command, "mount", args)
+                    val admin = sender === player || sender === console
+                    messages.clear()
+                    complete("").orEmpty().contains("admin") shouldBe admin
+                    complete("DE") shouldBe if (sender === console) listOf("debug") else emptyList()
+                    complete("admin", "de") shouldBe emptyList()
+                    complete("debug", "") shouldBe emptyList()
+                    execute("debug", "grant-all") shouldBe true
+                    execute("admin", "DeBuG") shouldBe true
+                    execute("help", "debug") shouldBe true
+                    execute("DeBuG") shouldBe true
+                    if (sender === console) {
+                        val debug = messages.single()
+                        debug.contains("ARCMOUNTS_DEBUG version=test") shouldBe true
+                        if (handler === inactive) {
+                            debug.contains("ready=false stage=starting") shouldBe true
+                            debug.contains("rides=unavailable") shouldBe true
+                            debug.contains("purchase_pending=unavailable") shouldBe true
+                        } else debug.contains("rides=3") shouldBe true
+                    } else messages shouldBe emptyList()
+                    messages.clear()
+                    execute("admin") shouldBe true
+                    if (!admin) {
+                        messages.none { "В каталоге" in it || "загружаются" in it || "admin" in it } shouldBe true
+                    } else if (handler === inactive) {
+                        messages.single() shouldBe "Маунты ещё загружаются."
+                    } else {
+                        messages.first() shouldBe "Маунты · В каталоге — 1. Поездок — 3."
+                        messages.any { "/mount admin summon" in it } shouldBe (sender === player)
+                        messages.any { "/mount admin help" in it } shouldBe true
+                        complete("admin", "he") shouldBe listOf("help")
+                        messages.clear()
+                        execute("admin", "help") shouldBe true
+                        messages.none { "debug" in it } shouldBe true
+                        messages.any { "/mount admin summon" in it } shouldBe (sender === player)
+                        val target = if (sender === player) "[ник]" else "ник"
+                        messages.any { "/mount admin revoke-all $target" in it } shouldBe true
+                    }
+                    messages.clear()
+                    execute("help") shouldBe true
+                    messages.none { "debug" in it } shouldBe true
+                }
+            }
+            verify(exactly = 1) { fixture.debugSnapshot() }
+            verify(exactly = 2) { fixture.sessions.activeSessionCount() }
+            verify(exactly = 0) { fixture.ownership.resolveUniqueId(any()) }
+            verify(exactly = 0) { fixture.sessions.spawn(any(), any(), any(), any()) }
+        } finally {
+            worker.close()
+            Files.delete(root)
+        }
+    }
 
     "plain mount command opens the player collection" {
         val fixture = commandFixture(catalog)
@@ -148,7 +237,7 @@ class MountCommandTest : StringSpec({
         fixture.command.onTabComplete(fixture.player, fixture.bukkitCommand, "mount", arrayOf(""))
             .shouldContainExactly("admin", "help", "menu", "owned", "pack", "shop", "trade", "upgrades", "view")
         fixture.command.onTabComplete(fixture.player, fixture.bukkitCommand, "mount", arrayOf("admin", ""))
-            .shouldContainExactly("grant", "grant-all", "revoke", "revoke-all", "summon")
+            .shouldContainExactly("grant", "grant-all", "help", "revoke", "revoke-all", "summon")
         fixture.command.onTabComplete(fixture.player, fixture.bukkitCommand, "mount", arrayOf("admin", "grant", ""))
             .shouldContainExactly("ability", "glow", "level", "size", "skin")
         fixture.command.onTabComplete(
@@ -314,6 +403,7 @@ private data class MountCommandFixture(
     val openTrade: (Player) -> Unit,
     val scheduler: TestTaskScheduler,
     val playerId: UUID,
+    val debugSnapshot: () -> String,
 )
 
 private fun commandFixture(catalog: MountCatalog, admin: Boolean = false): MountCommandFixture {
@@ -321,12 +411,13 @@ private fun commandFixture(catalog: MountCatalog, admin: Boolean = false): Mount
     val server = mockk<Server>(relaxed = true)
     val player = mockk<Player>(relaxed = true) {
         every { uniqueId } returns playerId
+        every { isOnline } returns true
         every { name } returns "Rider"
         every { hasPermission("arc.mounts.admin") } returns admin
         every { hasPermission("arc.mounts.use") } returns true
         every { this@mockk.server } returns server
     }
-    val console = mockk<CommandSender>(relaxed = true) {
+    val console = mockk<ConsoleCommandSender>(relaxed = true) {
         every { hasPermission("arc.mounts.admin") } returns true
         every { hasPermission("arc.mounts.use") } returns true
         every { this@mockk.server } returns server
@@ -359,6 +450,8 @@ private fun commandFixture(catalog: MountCatalog, admin: Boolean = false): Mount
     val openUpgrades = mockk<(Player) -> Unit>(relaxed = true)
     val openTrade = mockk<(Player) -> Unit>(relaxed = true)
     val scheduler = TestTaskScheduler()
+    val debugSnapshot = mockk<() -> String>()
+    every { debugSnapshot() } returns "ARCMOUNTS_DEBUG version=test ready=true rides=3"
     val command =
         MountCommand(
             config = { config },
@@ -367,9 +460,10 @@ private fun commandFixture(catalog: MountCatalog, admin: Boolean = false): Mount
             sessions = sessions,
             scheduler = scheduler,
             openMenu = openMenu,
+            debugSnapshot = debugSnapshot,
             openShop = openShop,
             openUpgrades = openUpgrades,
             openTrade = openTrade,
         )
-    return MountCommandFixture(command, player, console, mockk(relaxed = true), sessions, ownership, openMenu, openShop, openUpgrades, openTrade, scheduler, playerId)
+    return MountCommandFixture(command, player, console, mockk(relaxed = true), sessions, ownership, openMenu, openShop, openUpgrades, openTrade, scheduler, playerId, debugSnapshot)
 }
