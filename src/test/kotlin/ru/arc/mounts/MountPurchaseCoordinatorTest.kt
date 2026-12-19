@@ -7,7 +7,7 @@ import java.util.UUID
 import java.util.concurrent.CompletableFuture
 
 class MountPurchaseCoordinatorTest : StringSpec({
-    "purchase waits for each durable intent before money and permission effects" {
+    "repeated confirmation cannot charge twice before or after a durable purchase" {
         val fixture = PurchaseFixture()
         val pending = ArrayDeque<Pair<MountPurchaseJournalRecord, CompletableFuture<Boolean>>>()
         val delayed = object : MountPurchaseJournal by fixture.journal {
@@ -16,7 +16,11 @@ class MountPurchaseCoordinatorTest : StringSpec({
         }
         val coordinator = MountPurchaseCoordinator(fixture.ownership, fixture.wallet, delayed, { true }, { it() })
         var result: MountPurchaseResult? = null
+        var repeatResult: MountPurchaseResult? = null
         coordinator.purchaseLevel(fixture.subject(), fixture.mount, 1) { result = it }
+        coordinator.purchaseLevel(fixture.subject(), fixture.mount, 1) { repeatResult = it }
+        repeatResult shouldBe MountPurchaseResult.Busy
+        pending.size shouldBe 1
         fixture.wallet.withdrawals shouldBe 0
         fixture.ownership.level shouldBe 0
         result shouldBe null
@@ -34,8 +38,14 @@ class MountPurchaseCoordinatorTest : StringSpec({
             next.second.complete(fixture.journal.persist(next.first))
         }
         fixture.ownership.level shouldBe 1
-        fixture.wallet.withdrawals shouldBe 1
         result shouldBe MountPurchaseResult.Success
+
+        coordinator.purchaseLevel(fixture.subject(), fixture.mount, 1) { repeatResult = it }
+        repeatResult shouldBe MountPurchaseResult.AlreadyOwned
+        pending.isEmpty() shouldBe true
+        fixture.wallet.withdrawals shouldBe 1
+        fixture.wallet.balanceMinor shouldBe 5_000_000L
+        fixture.journal.records().single().status shouldBe MountPurchaseJournalStatus.COMPLETED
     }
 
     "shutdown during durable preparation cannot resume money or ownership mutation" {
@@ -57,19 +67,6 @@ class MountPurchaseCoordinatorTest : StringSpec({
         fixture.ownership.level shouldBe 0
         result shouldBe null
         fixture.journal.records().single().status shouldBe MountPurchaseJournalStatus.PREPARED
-    }
-
-    "successful level purchase charges once and completes the durable journal" {
-        val fixture = PurchaseFixture()
-        var result: MountPurchaseResult? = null
-
-        fixture.coordinator.purchaseLevel(fixture.subject(), fixture.mount, 1) { result = it }
-
-        result shouldBe MountPurchaseResult.Success
-        fixture.wallet.balanceMinor shouldBe 5_000_000L
-        fixture.ownership.level shouldBe 1
-        fixture.wallet.withdrawals shouldBe 1
-        fixture.journal.records().single().status shouldBe MountPurchaseJournalStatus.COMPLETED
     }
 
     "failed ownership persistence refunds the exact purchase once" {

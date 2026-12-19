@@ -44,7 +44,7 @@ class MountNativeFlightLifecycleTest : StringSpec({
             verify(exactly = 0) { fixture.carrier.teleport(any<Location>()) }
             verify(exactly = 0) { fixture.body.teleport(any<Location>()) }
             verify(exactly = 0) { fixture.carrier.velocity = any() }
-            verify(exactly = 0) { fixture.carrier.setRotation(any(), any()) }
+            verify(exactly = 0) { fixture.carrier.setRotation(any<Float>(), any<Float>()) }
             verify(exactly = 0) { fixture.pilot.velocity = any() }
             verify(exactly = 0) { fixture.pilot.teleport(any<Location>()) }
             verify(exactly = 0) { fixture.pilot.allowFlight = any() }

@@ -74,7 +74,7 @@ class MountSessionControllerTest : StringSpec({
 
         verify { speed.baseValue = match { kotlin.math.abs(it - 0.05) < 1.0e-9 } }
         verify(exactly = 0) { ghast.velocity = any() }
-        verify(exactly = 0) { ghast.setRotation(any(), any()) }
+        verify(exactly = 0) { ghast.setRotation(any<Float>(), any<Float>()) }
         verify(exactly = 0) { ghast.teleport(any<Location>()) }
         verify(exactly = 0) { pilot.velocity = any() }
         verify(exactly = 0) { pilot.teleport(any<Location>()) }
