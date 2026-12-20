@@ -20,9 +20,13 @@ without changing the API version.
 Requires JDK 25. Unit tests run with MockBukkit through `arc-core`'s published
 Paper test kit. Integration tests use disposable services and require Docker.
 
+For the Paper 26.3 classpath, set `PAPER_TEST_INIT` to
+`.github/actions/paper-tests/paper263.init.gradle` from the arc-core commit
+pinned in [CI](.github/workflows/ci.yml). CI also runs
+`./gradlew --init-script "$PAPER_TEST_INIT" integrationTest` on a disposable runner.
+
 ```bash
-./gradlew test
-./gradlew integrationTest
+./gradlew --init-script "$PAPER_TEST_INIT" test
 ./gradlew shadowJar
 ./scripts/verify-shadow-jar.sh
 ```
@@ -32,8 +36,14 @@ and the production JAR ownership check. On a green push to `main`, it publishes
 the plugin JAR/POM and the API JAR, sources JAR, POM, and Gradle module metadata
 to the public RusCrafting Maven repository. There is no GitHub Release step.
 
+If only the Maven upload or readback times out, rerun the failed `publish`
+job. For seven days it can reuse the exact archive from the successful
+verification job. The download checks its digest. An expired archive
+requires a new build.
+
 The local `arcCoreDir` Gradle property can point to an `arc-core` checkout for
-composite development. CI uses the immutable `2.7.69` Maven release.
+composite development. CI uses the release pinned in [arc-core-consumer.toml](arc-core-consumer.toml).
+
 ## Daily quest integration
 
 With ArcRanks enabled, `MountQuestEligibility` exposes a cache-only ownership
