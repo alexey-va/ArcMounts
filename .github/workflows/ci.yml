@@ -42,7 +42,7 @@ jobs:
         run: docker info
 
       - name: Run Redis and SQL integration tests
-        run: ./gradlew --init-script "$PAPER_TEST_INIT" --no-daemon --build-cache integrationTest
+        run: ./gradlew --init-script "$PAPER_TEST_INIT" --no-daemon --build-cache integrationTest --rerun
 
       - name: Preserve unit and integration reports
         if: always()
