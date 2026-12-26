@@ -10,7 +10,9 @@ import net.kyori.adventure.text.format.NamedTextColor
 import net.kyori.adventure.text.format.Style
 import net.kyori.adventure.text.format.TextDecoration
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer
+import org.bukkit.Material
 import org.junit.jupiter.api.Test
+import ru.arc.config.TestConfig
 import ru.arc.TestBase
 import ru.arc.menu.MenuId
 import java.nio.file.Files
@@ -30,6 +32,7 @@ class MountGuiItemsCurrencyTest : TestBase() {
                 }
             }
             every { guiLines(any(), any()) } answers { secondArg() }
+            every { tuningModel(any(), any()) } returns null
             every { guiStyle(any()) } returns MountGuiItemStyle()
         }
 
@@ -125,7 +128,39 @@ class MountGuiItemsCurrencyTest : TestBase() {
             checkTitle(MountMenuConfiguration.listLayoutId(rows, true), '\uE130' + rows)
         }
         checkTitle(MenuId.of("mount-detail"), '\uE137')
+        checkTitle(MountMenuConfiguration.cardId(true, true, false), '\uE138')
+        checkTitle(MountMenuConfiguration.cardId(false, true, false), '\uE139')
+        checkTitle(MountMenuConfiguration.cardId(false, false, false), '\uE13A')
         items.menuTitle(MenuId.of("mount-confirm"), label) shouldBe mountText(label)
+    }
+
+    @Test
+    fun `numeric buttons follow the value and state while custom presets retain the native fallback`() {
+        val config = MountModuleConfig(TestConfig(mapOf(
+            "gui.tuning-icons.speed-50.normal" to 51851,
+            "gui.tuning-icons.speed-100.selected" to 51870,
+            "gui.tuning-icons.step-110.selected" to 51871,
+            "gui.tuning-icons.step-400.locked" to 51889,
+            "gui.tuning-icons.ability-night-vision.locked" to 51896,
+            "gui.tuning-icons.ability-night-vision.selected" to 51882,
+        )))
+        val items = MountGuiItems({ config }, mockk(relaxed = true))
+        val profile = MountProfile(1, false, false)
+        val mount = testMount()
+        val tuning = MountTuningDefinition(listOf(50, 75, 100), listOf(110, 400), listOf(110, 110, 400))
+        val normal = items.speedTuningItem(mount, profile, tuning, 50)
+        normal.type shouldBe Material.PAPER
+        normal.customModelDataOrNull shouldBe 51851
+        val selected = items.speedTuningItem(mount, profile, tuning, 100)
+        selected.customModelDataOrNull shouldBe 51870
+        selected.itemMeta.enchantmentGlintOverride shouldBe false
+        items.speedTuningItem(mount, profile, tuning, 75).customModelDataOrNull shouldBe null
+        items.stepHeightTuningItem(profile, tuning, 110).customModelDataOrNull shouldBe 51871
+        items.stepHeightTuningItem(profile, tuning, 400).customModelDataOrNull shouldBe 51889
+        val ability = mount.abilities.upgrades.single()
+        items.abilityItem(profile, ability).customModelDataOrNull shouldBe 51896
+        val trained = profile.copy(ownedAbilityIds = setOf(ability.id))
+        items.abilityItem(trained, ability).customModelDataOrNull shouldBe 51882
     }
 
     @Test
@@ -161,6 +196,7 @@ class MountGuiItemsCurrencyTest : TestBase() {
                 }
             }
             every { guiLines(any(), any()) } answers { secondArg() }
+            every { tuningModel(any(), any()) } returns null
             every { guiStyle(any()) } returns MountGuiItemStyle()
         }
         val items = MountGuiItems({ runtimeConfig }, mockk(relaxed = true))

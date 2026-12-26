@@ -251,18 +251,23 @@ class MountGuiController(
         val profile = ownership.profile(subject(player), mount)
         if (!profile.unlocked) return openList(player)
         val tuning = config.tuning
-        val speedSlots = optionSlots("speed").zip(tuning.speedPercentages).toMap()
-        val stepSlots = if (mount.movement == MountMovement.WALKING) {
-            optionSlots("step").zip(tuning.walkingStepHeightsHundredths).toMap()
-        } else emptyMap()
-        val sizeSlots = mount.sizeOptions.takeIf { it.size > 1 }
-            ?.let { centeredSlots(optionSlots("size"), it.size).zip(it.map(MountSizeOptionDefinition::id)).toMap() }
-            .orEmpty()
-        val abilitySlots = centeredSlots(optionSlots("ability"), mount.abilities.upgrades.size)
-            .zip(mount.abilities.upgrades.map(MountAbilityUpgradeDefinition::id)).toMap()
+        val showStep = mount.movement == MountMovement.WALKING
+        val showSize = mount.sizeOptions.size > 1
+        val showAbilities = mount.abilities.upgrades.isNotEmpty()
+        val menuId = MountMenuConfiguration.cardId(showStep, showSize, showAbilities)
+        val layout = menuRuntime.current().catalog.require(menuId)
+        fun <T> options(group: String, values: List<T>): Map<Int, T> {
+            if (values.isEmpty()) return emptyMap()
+            val slots = MountMenuConfiguration.optionIds(group).map { layout.slot(it).index }
+            return centeredSlots(slots, values.size).zip(values).toMap()
+        }
+        val speedSlots = options("speed", tuning.speedPercentages)
+        val stepSlots = if (showStep) options("step", tuning.walkingStepHeightsHundredths) else emptyMap()
+        val sizeSlots = if (showSize) options("size", mount.sizeOptions.map { it.id }) else emptyMap()
+        val abilitySlots = options("ability", mount.abilities.upgrades.map { it.id })
         val holder = MountMenuHolder(
             MountScreen.DETAIL,
-            MOUNT_DETAIL,
+            menuId,
             mount.id,
             purpose = parent?.purpose ?: MountListPurpose.COLLECTION,
             abilitiesBySlot = abilitySlots,
@@ -274,16 +279,16 @@ class MountGuiController(
         val inventory = frame(holder, config.detailTitle.replace("<mount>", escape(mount.displayName)), full = false)
         val favoriteId = summons.favoriteMountId(player.uniqueId)
         val purchaseAllowed = purchaseContextAllowed(player, holder)
-        inventory.setItem(DETAIL_ICON_SLOT, items.mountIcon(mount, profile, detailed = true, favorite = mount.id == favoriteId))
-        inventory.setItem(DETAIL_FAVORITE_SLOT, items.favoriteItem(profile, mount.id == favoriteId))
-        if (config.quickSummonWhistle) inventory.setItem(DETAIL_WHISTLE_SLOT, items.whistleMenuItem(player, favoriteId))
-        inventory.setItem(DETAIL_UPGRADE_SLOT, items.levelsItem(mount, profile))
-        inventory.setItem(DETAIL_SUMMON_SLOT, items.summonItem(profile, config.sessionDuration))
+        inventory.setItem(layout.slot("icon").index, items.mountIcon(mount, profile, detailed = true, favorite = mount.id == favoriteId))
+        inventory.setItem(layout.slot("favorite").index, items.favoriteItem(profile, mount.id == favoriteId))
+        if (config.quickSummonWhistle) inventory.setItem(layout.slot("whistle").index, items.whistleMenuItem(player, favoriteId))
+        inventory.setItem(layout.slot("upgrade").index, items.levelsItem(mount, profile))
+        inventory.setItem(layout.slot("summon").index, items.summonItem(profile, config.sessionDuration))
         if (profile.glowOwned || mount.glowPrice != null) {
-            inventory.setItem(DETAIL_GLOW_SLOT, items.glowItem(mount, profile, merchantAvailable = purchaseAllowed))
+            inventory.setItem(layout.slot("glow").index, items.glowItem(mount, profile, merchantAvailable = purchaseAllowed))
         }
-        if (mount.skins.isNotEmpty()) inventory.setItem(DETAIL_SKINS_SLOT, items.skinsItem(mount, profile))
-        inventory.setItem(DETAIL_RIDER_VIEW_SLOT, items.riderViewTuningItem(mount, profile))
+        if (mount.skins.isNotEmpty()) inventory.setItem(layout.slot("skins").index, items.skinsItem(mount, profile))
+        inventory.setItem(layout.slot("rider-view").index, items.riderViewTuningItem(mount, profile))
         abilitySlots.forEach { (slot, abilityId) ->
             mount.ability(abilityId)?.let { ability ->
                 inventory.setItem(slot, items.abilityItem(profile, ability, merchantAvailable = purchaseAllowed))
@@ -297,10 +302,10 @@ class MountGuiController(
         }
         sizeSlots.forEach { (slot, sizeId) ->
             mount.sizeOptions.firstOrNull { it.id == sizeId }?.let { option ->
-                inventory.setItem(slot, items.sizeTuningItem(mount, profile, option, merchantAvailable = purchaseAllowed))
+                inventory.setItem(slot, items.sizeTuningItem(mount, profile, option, column = slot % 9 - 1, merchantAvailable = purchaseAllowed))
             }
         }
-        if (parent != null) inventory.setItem(DETAIL_BACK_SLOT, backItem())
+        if (parent != null) inventory.setItem(layout.slot("back").index, backItem())
         show(player, holder)
         click(player)
     }
@@ -576,7 +581,8 @@ class MountGuiController(
     }
 
     private fun handleDetailClick(player: Player, holder: MountMenuHolder, slot: Int) {
-        if (slot == DETAIL_BACK_SLOT) {
+        val layout = menuRuntime.current().catalog.require(holder.menuId)
+        if (slot == layout.slot("back").index) {
             holder.parent?.let { reopenHolder(player, it) }
             return
         }
@@ -585,10 +591,10 @@ class MountGuiController(
         if (!profile.unlocked) return reopenHolder(player, holder.parent)
         val tuning = configProvider().tuning
         when (slot) {
-            DETAIL_FAVORITE_SLOT -> if (summons.favoriteMountId(player.uniqueId) != mount.id) selectFavorite(player, mount, holder)
-            DETAIL_SUMMON_SLOT -> summon(player, mount)
-            DETAIL_UPGRADE_SLOT -> openProgression(player, mount, holder)
-            DETAIL_WHISTLE_SLOT -> {
+            layout.slot("favorite").index -> if (summons.favoriteMountId(player.uniqueId) != mount.id) selectFavorite(player, mount, holder)
+            layout.slot("summon").index -> summon(player, mount)
+            layout.slot("upgrade").index -> openProgression(player, mount, holder)
+            layout.slot("whistle").index -> {
                 val hasFavorite = summons.favoriteMountId(player.uniqueId) != null
                 val hasWhistle = player.inventory.contents.any(quickSummons::isWhistle)
                 if (hasFavorite && !hasWhistle && configProvider().quickSummonWhistle && player.inventory.firstEmpty() >= 0) {
@@ -596,15 +602,15 @@ class MountGuiController(
                     reopenHolder(player, holder)
                 }
             }
-            DETAIL_SKINS_SLOT -> if (mount.skins.isNotEmpty()) openSkins(player, mount, holder)
-            DETAIL_GLOW_SLOT -> when {
+            layout.slot("skins").index -> if (mount.skins.isNotEmpty()) openSkins(player, mount, holder)
+            layout.slot("glow").index -> when {
                 profile.glowOwned -> purchases.setGlowEnabled(subject(player), mount, !profile.glowEnabled) {
                     handlePurchaseResult(player, mount, it, holder)
                 }
                 mount.glowPrice != null && configProvider().purchasesEnabled && requireMerchantForPurchase(player, holder) ->
                     openConfirm(player, mount, ConfirmAction.Glow, holder)
             }
-            DETAIL_RIDER_VIEW_SLOT -> purchases.setRiderViewAutoHide(subject(player), mount, !mount.effectiveRiderViewAutoHide(profile)) {
+            layout.slot("rider-view").index -> purchases.setRiderViewAutoHide(subject(player), mount, !mount.effectiveRiderViewAutoHide(profile)) {
                 handlePurchaseResult(player, mount, it, holder)
             }
             else -> {
@@ -931,24 +937,10 @@ class MountGuiController(
     private fun layoutRegion(menu: MenuId, region: MenuRegionId): List<Int> =
         menuRuntime.current().catalog.require(menu).region(region).map { it.index }
 
-    private val DETAIL_ICON_SLOT get() = layoutSlot(MOUNT_DETAIL, "icon")
-    private val DETAIL_FAVORITE_SLOT get() = layoutSlot(MOUNT_DETAIL, "favorite")
-    private val DETAIL_UPGRADE_SLOT get() = layoutSlot(MOUNT_DETAIL, "upgrade")
-    private val DETAIL_SUMMON_SLOT get() = layoutSlot(MOUNT_DETAIL, "summon")
-    private val DETAIL_BACK_SLOT get() = layoutSlot(MOUNT_DETAIL, "back")
-    private val DETAIL_WHISTLE_SLOT get() = layoutSlot(MOUNT_DETAIL, "whistle")
     private val LEVEL_CARD_SLOTS get() = layoutRegion(MOUNT_PROGRESSION, LEVELS_REGION)
 
     private val PROGRESSION_INFO_SLOT get() = layoutSlot(MOUNT_PROGRESSION, "info")
     private val PROGRESSION_BACK_SLOT get() = layoutSlot(MOUNT_PROGRESSION, "back")
-
-    private val DETAIL_GLOW_SLOT get() = layoutSlot(MOUNT_DETAIL, "glow")
-    private val DETAIL_SKINS_SLOT get() = layoutSlot(MOUNT_DETAIL, "skins")
-    private val DETAIL_RIDER_VIEW_SLOT get() = layoutSlot(MOUNT_DETAIL, "rider-view")
-    private fun optionSlots(name: String): List<Int> {
-        val layout = menuRuntime.current().catalog.require(MOUNT_DETAIL)
-        return MountMenuConfiguration.optionIds(name).map { layout.slot(it).index }
-    }
 
     private val SKIN_CONTENT_SLOTS get() = layoutRegion(MOUNT_SKINS, SKINS_REGION)
     private val SKINS_PREVIOUS_SLOT get() = layoutSlot(MOUNT_SKINS, "previous")
@@ -999,7 +991,6 @@ class MountGuiController(
 }
 
 private val MOUNT_LIST = MenuId.of("mount-list")
-private val MOUNT_DETAIL = MenuId.of("mount-detail")
 private val MOUNT_PROGRESSION = MenuId.of("mount-progression")
 private val MOUNT_SKINS = MenuId.of("mount-skins")
 private val MOUNT_CONFIRM = MenuId.of("mount-confirm")

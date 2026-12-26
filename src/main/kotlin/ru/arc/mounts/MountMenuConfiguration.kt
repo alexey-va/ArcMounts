@@ -48,6 +48,19 @@ internal object MountMenuConfiguration {
         confirm to MenuContract(requiredElements = elements("cancel", "info", "accept")),
     )
 
+    // Keep each control's semantic ID when a card omits one or more middle rows.
+    private val cards = buildMap {
+        for (step in listOf(false, true)) for (size in listOf(false, true)) for (ability in listOf(false, true)) {
+            val rows = listOfNotNull(0, 1, 2.takeIf { step }, 3.takeIf { size }, 4.takeIf { ability }, 5)
+            val id = if (rows.size == 6) detail else MenuId.of("mount-detail-" + rows.joinToString(""))
+            put(Triple(step, size, ability), id to rows)
+        }
+    }
+
+    fun cardId(step: Boolean, size: Boolean, ability: Boolean): MenuId = cards.getValue(Triple(step, size, ability)).first
+
+    fun cardRows(menuId: MenuId): Int? = cards.values.firstOrNull { it.first == menuId }?.second?.size
+
     fun optionIds(name: String): List<MenuElementId> = (1..5).map { MenuElementId.of("$name-$it") }
 
     fun load(dataRoot: Path): PaperMenuConfiguration = parse(prepare(dataRoot))
@@ -131,6 +144,17 @@ internal object MountMenuConfiguration {
                 rows = rows,
                 elements = controls + (info to MenuElementLayout.decoration(info, listOf(center))),
             )
+        }
+
+        val full = layouts.getValue(detail)
+        for ((id, rows) in cards.values) {
+            if (id == detail) continue
+            val elements = full.elements.filterValues { it.slots.single().index / 9 in rows }.mapValues { (_, element) ->
+                val original = element.slots.single().index
+                val compact = rows.indexOf(original / 9) * 9 + original % 9
+                element.copy(slots = listOf(MenuSlot.of(compact)))
+            }
+            layouts[id] = full.copy(id = id, rows = rows.size, elements = elements)
         }
 
         val baseSkins = layouts.getValue(skins)

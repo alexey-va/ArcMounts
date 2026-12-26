@@ -19,8 +19,7 @@ internal class MountGuiItems(
 ) {
     fun menuTitle(menuId: MenuId, title: String): Component {
         val plain = mountText(title)
-        val panel = when (menuId.value) {
-            "mount-detail" -> '\uE137'
+        val panel = MountMenuConfiguration.cardRows(menuId)?.let { '\uE137' + (6 - it) } ?: when (menuId.value) {
             "mount-list" -> '\uE136'
             else -> {
                 if (!menuId.value.startsWith("mount-list-")) return plain
@@ -41,7 +40,12 @@ internal class MountGuiItems(
             else copy("list.show-owned", "<#ffcf70>Мои маунты")
         val count = copy("list.owned-count", "<#b8b8b8>Получено <#e6fff3><owned> из <total>",
             "owned" to ownedCount.toString(), "total" to total.toString())
-        return item(if (ownedOnly) Material.BOOK else Material.SADDLE, label, actionLore(listOf(count), "открыть"))
+        return styledItem(
+            if (ownedOnly) MountGuiItemRole.CATALOG else MountGuiItemRole.OWNED,
+            if (ownedOnly) Material.BOOK else Material.SADDLE,
+            label,
+            actionLore(listOf(count), "открыть"),
+        )
     }
 
     fun categoryItem(role: MountGuiItemRole, material: Material, title: String, count: Int, selected: Boolean): ItemStack {
@@ -470,6 +474,25 @@ internal class MountGuiItems(
             ),
         )
 
+    private fun tuningItem(
+        key: String,
+        available: Boolean,
+        selected: Boolean,
+        fallback: Material,
+        display: String,
+        lore: List<String>,
+    ): ItemStack {
+        val state = when {
+            selected -> "selected"
+            !available -> "locked"
+            else -> "normal"
+        }
+        val model = configProvider().tuningModel(key, state)
+        // The model includes its own check mark. Glint would obscure small digits.
+        return if (model != null) item(Material.PAPER, display, lore, customModelData = model)
+        else item(fallback, display, lore, glint = selected)
+    }
+
     fun speedTuningItem(
         mount: MountDefinition,
         profile: MountProfile,
@@ -480,7 +503,8 @@ internal class MountGuiItems(
         val material =
             if (!profile.unlocked) Material.GRAY_DYE
             else SPEED_TUNING_MATERIALS[tuning.speedPercentages.indexOf(percentage).coerceAtLeast(0)]
-        return item(
+        return tuningItem(
+            "speed-$percentage", profile.unlocked, selected,
             material,
             copy(
                 if (selected) "progression.speed-selected-name" else "progression.speed-name",
@@ -509,7 +533,6 @@ internal class MountGuiItems(
                     add(copy("progression.mount-required", "<#c42323>Сначала получите маунта"))
                 }
             },
-            glint = selected,
         )
     }
 
@@ -527,7 +550,8 @@ internal class MountGuiItems(
         val material =
             if (!available) Material.RED_DYE
             else STEP_TUNING_MATERIALS[tuning.walkingStepHeightsHundredths.indexOf(hundredths).coerceAtLeast(0)]
-        return item(
+        return tuningItem(
+            "step-$hundredths", available, selected,
             material,
             copy(
                 when {
@@ -572,7 +596,6 @@ internal class MountGuiItems(
                     }
                 }
             },
-            glint = selected,
         )
     }
 
@@ -580,6 +603,7 @@ internal class MountGuiItems(
         mount: MountDefinition,
         profile: MountProfile,
         option: MountSizeOptionDefinition,
+        column: Int = 3,
         merchantAvailable: Boolean = true,
     ): ItemStack {
         val entitled = profile.ownsSize(option)
@@ -592,7 +616,8 @@ internal class MountGuiItems(
                 "absurd", "colossal" -> Material.DRAGON_EGG
                 else -> Material.ARMOR_STAND
             }
-        return item(
+        return tuningItem(
+            "size-$column", available, selected,
             if (available) material else Material.RED_DYE,
             copy(
                 when {
@@ -651,7 +676,6 @@ internal class MountGuiItems(
                     }
                 }
             },
-            glint = selected,
         )
     }
 
@@ -721,7 +745,8 @@ internal class MountGuiItems(
                     copyLines("detail.glow-locked-lore", listOf("<#8c8c8c>Сначала получите маунта.")),
                 )
             profile.glowOwned ->
-                item(
+                styledItem(
+                    if (profile.glowEnabled) MountGuiItemRole.GLOW else MountGuiItemRole.GLOW_OFF,
                     if (profile.glowEnabled) Material.GLOW_INK_SAC else Material.INK_SAC,
                     if (profile.glowEnabled) {
                         copy("detail.glow-enabled-name", "<#2bba43>Свечение: включено")
@@ -735,7 +760,8 @@ internal class MountGuiItems(
                     glint = profile.glowEnabled,
                 )
             mount.glowPrice != null ->
-                item(
+                styledItem(
+                    MountGuiItemRole.GLOW_OFF,
                     Material.RED_DYE,
                     copy("detail.glow-buy-name", "<#c42323>Купить свечение"),
                     buildList {
@@ -764,7 +790,8 @@ internal class MountGuiItems(
                 copyLines("detail.skins-locked-lore", listOf("<#8c8c8c>Сначала получите маунта.")),
             )
         } else {
-            item(
+            styledItem(
+                MountGuiItemRole.SKINS,
                 Material.LEATHER_HORSE_ARMOR,
                 copy("detail.skins-name", "<#ffacd5>Облики и украшения"),
                 actionLore(
@@ -790,7 +817,8 @@ internal class MountGuiItems(
         merchantAvailable: Boolean = true,
     ): ItemStack {
         val owned = profile.ownsAbility(ability.id)
-        return item(
+        return tuningItem(
+            "ability-${ability.id}", owned, owned,
             if (owned) Material.matchMaterial(ability.iconMaterial) ?: Material.PAPER else Material.RED_DYE,
             copy(
                 if (owned) "detail.ability-owned-name" else "detail.ability-available-name",
@@ -830,7 +858,6 @@ internal class MountGuiItems(
                     }
                 }
             },
-            glint = owned,
         )
     }
 

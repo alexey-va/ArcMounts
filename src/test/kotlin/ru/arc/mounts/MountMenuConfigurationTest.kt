@@ -16,6 +16,27 @@ import java.util.concurrent.Executors
 
 class MountMenuConfigurationTest : TestBase() {
     @Test
+    fun `each combination removes whole unavailable rows and anchors the footer below the controls`() {
+        val catalog = MountMenuConfiguration.load(dataPath).catalog
+        for (step in listOf(false, true)) for (size in listOf(false, true)) for (ability in listOf(false, true)) {
+            val groups = listOfNotNull("speed", "step".takeIf { step }, "size".takeIf { size }, "ability".takeIf { ability })
+            val id = MountMenuConfiguration.cardId(step, size, ability)
+            val layout = catalog.require(id)
+            layout.rows shouldBe groups.size + 2
+            MountMenuConfiguration.cardRows(id) shouldBe layout.rows
+            groups.forEachIndexed { index, group ->
+                val first = (index + 1) * 9 + 2
+                MountMenuConfiguration.optionIds(group).map { layout.slot(it).index } shouldBe (first..first + 4).toList()
+            }
+            val slots = layout.elements.values.flatMap { it.slots }.map(MenuSlot::index)
+            slots.size shouldBe 9 + groups.size * 5
+            slots.distinct().size shouldBe slots.size
+            val footer = (layout.rows - 1) * 9
+            listOf("back", "upgrade", "summon", "rider-view").map { layout.slot(it).index - footer } shouldBe listOf(0, 2, 4, 6)
+        }
+    }
+
+    @Test
     fun `worker projects the illustrated layouts even when the host only ships its own catalog`() {
         val root = Files.createDirectories(dataPath.resolve("host-collision"))
         val seed = Config(root, MountMenuConfiguration.RESOURCE)

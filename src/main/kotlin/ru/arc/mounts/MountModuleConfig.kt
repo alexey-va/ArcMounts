@@ -34,6 +34,11 @@ enum class MountGuiItemRole(val configKey: String) {
     BALANCE("balance"),
     FAVORITE("favorite"),
     WHISTLE("whistle"),
+    SKINS("skins"),
+    GLOW("glow"),
+    GLOW_OFF("glow-off"),
+    CATALOG("catalog"),
+    OWNED("owned"),
     CONFIRM("confirm"),
     CANCEL("cancel"),
 }
@@ -113,6 +118,23 @@ open class MountModuleConfig(private val config: Config) {
                 walkingMaxStepHeightByLevelHundredths =
                     decimalHundredthsList("tuning.walking-max-step-height-by-level", listOf("1.10", "2.00", "4.00")),
             )
+
+    // Index numeric buttons by value, so a custom preset can never display a different number.
+    private val tuningModels by lazy {
+        buildMap {
+            for (key in config.keys("gui.tuning-icons")) {
+                val path = "gui.tuning-icons.$key"
+                for (state in config.keys(path)) {
+                    require(state in setOf("normal", "selected", "locked")) { "Unknown mount button state $path.$state" }
+                    val id = config.integer("$path.$state", 0)
+                    require(id > 0) { "$path.$state requires a positive model ID" }
+                    put("$key.$state", id)
+                }
+            }
+        }
+    }
+
+    open fun tuningModel(key: String, state: String): Int? = tuningModels["$key.$state"]
 
     open fun guiStyle(role: MountGuiItemRole): MountGuiItemStyle {
         val path = "gui.items.${role.configKey}"
@@ -213,6 +235,7 @@ open class MountModuleConfig(private val config: Config) {
         }
         require(maximumHeightAboveWorld in 0..256) { "Mount maximum-height-above-world must be between 0 and 256" }
         tuning
+        tuningModels
         if (nativeValidation) MountGuiItemRole.entries.forEach(::guiStyle)
         require(
             guiLines(
