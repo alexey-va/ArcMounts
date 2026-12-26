@@ -105,10 +105,8 @@ internal class MountGuiItems(
                                 add(copy("list.configure-footer", "<rmb><#e6fff3> — настроить"))
                             }
                             MountListPurpose.SHOP -> add(actionFooter("открыть"))
-                            MountListPurpose.UPGRADES -> {
-                                add(copy("list.mount-upgrades-level-footer", "<lmb><#e6fff3> — повысить уровень"))
-                                add(copy("list.configure-footer", "<rmb><#e6fff3> — настроить"))
-                            }
+                            MountListPurpose.UPGRADES ->
+                                add(copy("list.mount-upgrades-level-footer", "<lmb><#e6fff3> — открыть карточку"))
                             MountListPurpose.TRADE -> {
                                 add(copy("list.trade-footer", "<lmb><#e6fff3> — передать"))
                                 add(copy("list.configure-footer", "<rmb><#e6fff3> — настроить"))
@@ -377,23 +375,58 @@ internal class MountGuiItems(
         }
     }
 
-    fun levelsItem(mount: MountDefinition, profile: MountProfile): ItemStack {
-        val content = copyLines(
-            "settings.levels-lore",
-            listOf(
-                "<#b8b8b8>Уровень: <#e6fff3><level>/<max-level>",
-                "",
-                if (profile.level >= mount.maxLevel) "<#2bba43>Все уровни открыты."
-                else "<#b8b8b8>Новые уровни повышают предел характеристик.",
-            ),
-            "level" to profile.level.toString(),
-            "max-level" to mount.maxLevel.toString(),
-        )
-        return styledItem(
-            MountGuiItemRole.LEVELS,
-            Material.EXPERIENCE_BOTTLE,
-            copy("settings.levels-name", "<#92bed8>Уровни"),
-            actionLore(content, "открыть"),
+    fun levelsItem(mount: MountDefinition, profile: MountProfile, purchaseAvailable: Boolean): ItemStack {
+        fun button(name: String, lore: List<String>) =
+            styledItem(MountGuiItemRole.LEVELS, Material.EXPERIENCE_BOTTLE, name, listOf("") + lore)
+
+        val level = profile.level.coerceAtMost(mount.maxLevel)
+        val next = level + 1
+        val price = mount.price(next)
+        if (!profile.unlocked || (level < mount.maxLevel && price == null)) {
+            val reason = if (!profile.unlocked) copy("progression.mount-required", "<#c42323>Сначала получите маунта")
+                else copy("progression.level-card-special", "<#ff9f0f><acquisition>", "acquisition" to escape(mount.acquisition))
+            return button(copy("settings.level-locked-name", "<#969696>Повышение недоступно"), listOf(reason))
+        }
+
+        val tuning = configProvider().tuning
+        fun speed(at: Int) = formatSpeed(tuning.speed(mount.speed(at), profile.selectedSpeedPercentage))
+        fun step(at: Int) = formatHeight(tuning.maximumStepHeightHundredths(at) / 100.0)
+        if (level == mount.maxLevel) {
+            return button(
+                copy("settings.level-max-name", "<#2bba43>Уровень <level> · максимум", "level" to level.toString()),
+                buildList {
+                    add(copy("progression.level-speed-initial", "<#8c8c8c>Скорость: <#e6fff3><speed>", "speed" to speed(level)))
+                    if (mount.movement == MountMovement.WALKING) {
+                        add(copy("progression.level-step-initial", "<#8c8c8c>Макс. подъём: <#e6fff3><step> блока", "step" to step(level)))
+                    }
+                },
+            )
+        }
+
+        return button(
+            copy("settings.level-up-name", "<#92bed8>Уровень <level> <#8c8c8c>→ <#2bba43><next-level>",
+                "level" to level.toString(), "next-level" to next.toString()),
+            buildList {
+                add(copy("progression.level-speed-upgrade", "<#8c8c8c>Скорость: <#e6fff3><speed-before> <#8c8c8c>→ <#2bba43><speed-after>",
+                    "speed-before" to speed(level), "speed-after" to speed(next)))
+                if (mount.movement == MountMovement.WALKING) {
+                    val before = step(level)
+                    val after = step(next)
+                    if (before != after) {
+                        add(copy("progression.level-step-upgrade", "<#8c8c8c>Макс. подъём: <#e6fff3><step-before> <#8c8c8c>→ <#2bba43><step-after> блока",
+                            "step-before" to before, "step-after" to after))
+                    }
+                }
+                add(priceLine("Цена", checkNotNull(price).toExactMinor(), mount.currency))
+                add("")
+                add(
+                    if (purchaseAvailable && configProvider().purchasesEnabled) {
+                        copy("settings.level-up-footer", "<lmb><#e6fff3> — повысить уровень")
+                    } else {
+                        copy("common.purchases-at-spawn", "<#ff9f0f>Покупка: Гектор или Эмма во дворе маунтов на спавне.")
+                    },
+                )
+            },
         )
     }
 

@@ -66,6 +66,26 @@ class LuckPermsMountOwnershipTest : StringSpec({
         ownership.profile(operator, mount).level shouldBe 2
         every { permissions.checkPermission(mount.levelPermission(2)) } returns Tristate.FALSE
         ownership.profile(operator, mount).level shouldBe 0
+
+        // A whole list adds one contextual lookup and one direct node read, even with many skins.
+        val second = mount.copy(id = "other")
+        val active = permissionNode(mount.activeSkinPermission("baby"))
+        every { user.nodes } returns setOf(active)
+        every { permissions.checkPermission(mount.levelPermission(3)) } returns Tristate.TRUE
+        every { permissions.checkPermission(mount.skinPermission("baby")) } returns Tristate.TRUE
+        io.mockk.clearMocks(user, permissions, cachedData, answers = false)
+        val snapshot = ownership.listProfiles(operator, listOf(mount, second))
+        snapshot.getValue(mount.id).level shouldBe 3
+        snapshot.getValue(mount.id).activeSkinId shouldBe "baby"
+        snapshot.getValue(second.id).unlocked shouldBe false
+        verify(exactly = 1) { cachedData.getPermissionData(queryOptions) }
+        verify(exactly = 1) { user.nodes }
+        verify(exactly = 0) { permissions.checkPermission(second.skinPermission("baby")) }
+        verify(exactly = 0) { permissions.checkPermission(mount.glowPermission) }
+        every { permissions.checkPermission(mount.skinPermission("baby")) } returns Tristate.FALSE
+        ownership.listProfiles(operator, listOf(mount)).getValue(mount.id).activeSkinId shouldBe MountDefinition.DEFAULT_SKIN_ID
+        every { lp.userManager.getUser(id) } returns null
+        ownership.listProfiles(operator, listOf(mount)).getValue(mount.id).unlocked shouldBe false
     }
 
     "grant-all adds every catalog entitlement once per batch and preserves player selections" {

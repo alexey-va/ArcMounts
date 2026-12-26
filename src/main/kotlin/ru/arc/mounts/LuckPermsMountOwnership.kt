@@ -1,6 +1,8 @@
 package ru.arc.mounts
 
 import net.luckperms.api.LuckPerms
+import net.luckperms.api.cacheddata.CachedPermissionData
+import net.luckperms.api.model.user.User
 import net.luckperms.api.query.QueryMode
 import net.luckperms.api.node.Node
 import net.luckperms.api.node.types.PermissionNode
@@ -10,27 +12,47 @@ import java.util.concurrent.CompletableFuture
 class LuckPermsMountOwnership(private val luckPerms: LuckPerms) : MountOwnership {
     internal fun isUserCached(playerId: UUID): Boolean = luckPerms.userManager.getUser(playerId) != null
 
+    private fun permissions(user: User): CachedPermissionData {
+        val contextManager = luckPerms.contextManager
+        val queryOptions = contextManager
+            .queryOptionsBuilder(QueryMode.CONTEXTUAL)
+            .context(contextManager.getContext(user).orElse(contextManager.staticContext))
+            .build()
+        return user.cachedData.getPermissionData(queryOptions)
+    }
+
+    private fun CachedPermissionData?.level(mount: MountDefinition): Int =
+        (mount.maxLevel downTo 1).firstOrNull { this?.checkPermission(mount.levelPermission(it))?.asBoolean() == true } ?: 0
+
+    /** Display data only. Resolve the context and scan direct selections once for the whole list. */
+    internal fun listProfiles(subject: MountPermissionSubject, mounts: List<MountDefinition>): Map<String, MountProfile> {
+        val user = luckPerms.userManager.getUser(subject.uniqueId)
+        val permissions = user?.let(::permissions)
+        val selections = user?.nodes.orEmpty().asSequence().filterIsInstance<PermissionNode>()
+            .filter { it.value && it.permission.startsWith("arc.mounts.") && ".skin.active." in it.permission }
+            .mapTo(hashSetOf()) { it.permission }
+        return mounts.associate { mount ->
+            val level = permissions.level(mount)
+            val skin = if (level > 0 && selections.isNotEmpty()) {
+                mount.skins.firstOrNull { mount.activeSkinPermission(it.id) in selections }?.id
+                    ?.takeIf { permissions?.checkPermission(mount.skinPermission(it))?.asBoolean() == true }
+            } else null
+            mount.id to MountProfile(level, false, false, activeSkinId = skin ?: MountDefinition.DEFAULT_SKIN_ID)
+        }
+    }
+
     override fun profile(subject: MountPermissionSubject, mount: MountDefinition): MountProfile {
         val user = luckPerms.userManager.getUser(subject.uniqueId)
-        val permissionData = user?.let {
-            val contextManager = luckPerms.contextManager
-            val queryOptions = contextManager
-                .queryOptionsBuilder(QueryMode.CONTEXTUAL)
-                .context(contextManager.getContext(it).orElse(contextManager.staticContext))
-                .build()
-            it.cachedData.getPermissionData(queryOptions)
-        }
+        val permissionData = user?.let(::permissions)
+        val directNodes = user?.nodes.orEmpty()
         val owns = { permission: String -> permissionData?.checkPermission(permission)?.asBoolean() == true }
-        val level =
-            (1..mount.maxLevel)
-                .filter { owns(mount.levelPermission(it)) }
-                .maxOrNull() ?: 0
+        val level = permissionData.level(mount)
         val glowOwned = owns(mount.glowPermission)
-        val glowDisabled = hasDirectPositivePermission(subject.uniqueId, mount.glowDisabledPermission)
+        val glowDisabled = hasDirectPositivePermission(directNodes, mount.glowDisabledPermission)
         val ownedSkinIds = mount.skins.filter { owns(mount.skinPermission(it.id)) }.mapTo(linkedSetOf()) { it.id }
         val activeSkinId =
             mount.skins
-                .firstOrNull { hasDirectPositivePermission(subject.uniqueId, mount.activeSkinPermission(it.id)) }
+                .firstOrNull { hasDirectPositivePermission(directNodes, mount.activeSkinPermission(it.id)) }
                 ?.id
                 ?.takeIf { it in ownedSkinIds }
                 ?: MountDefinition.DEFAULT_SKIN_ID
@@ -42,7 +64,6 @@ class LuckPermsMountOwnership(private val luckPerms: LuckPerms) : MountOwnership
             mount.sizeOptions
                 .filter { it.grantOnly && owns(mount.sizeOwnershipPermission(it.id)) }
                 .mapTo(linkedSetOf(), MountSizeOptionDefinition::id)
-        val directNodes = luckPerms.userManager.getUser(subject.uniqueId)?.nodes.orEmpty()
         val selectedSpeedPercentage = directPositiveNumericSuffix(directNodes, mount.speedTuningPermissionPrefix)
         val selectedStepHeightHundredths = directPositiveNumericSuffix(directNodes, mount.stepHeightTuningPermissionPrefix)
         val selectedSizeId =
@@ -302,9 +323,6 @@ class LuckPermsMountOwnership(private val luckPerms: LuckPerms) : MountOwnership
             user.data().add(permission(permission))
         }
 
-    private fun hasDirectPositivePermission(playerId: UUID, permission: String): Boolean =
-        hasDirectPositivePermission(luckPerms.userManager.getUser(playerId)?.nodes.orEmpty(), permission)
-
     private fun permission(name: String): PermissionNode = PermissionNode.builder(name).value(true).build()
 
 }
@@ -326,11 +344,10 @@ internal fun isMountOwnedPermission(mount: MountDefinition, permission: String):
 }
 
 internal fun hasDirectPositivePermission(nodes: Collection<Node>, permission: String): Boolean =
-    nodes.filterIsInstance<PermissionNode>().any { it.permission == permission && it.value }
+    nodes.any { it is PermissionNode && it.permission == permission && it.value }
 
 internal fun directPositiveNumericSuffix(nodes: Collection<Node>, prefix: String): Int? =
-    nodes.filterIsInstance<PermissionNode>()
-        .asSequence()
+    nodes.asSequence().filterIsInstance<PermissionNode>()
         .filter { it.value && it.permission.startsWith(prefix) }
         .mapNotNull { it.permission.removePrefix(prefix).takeIf(String::isNotEmpty)?.toIntOrNull() }
         .filter { it > 0 }
@@ -341,8 +358,7 @@ internal fun directPositiveStringSuffix(
     prefix: String,
     isValid: (String) -> Boolean,
 ): String? =
-    nodes.filterIsInstance<PermissionNode>()
-        .asSequence()
+    nodes.asSequence().filterIsInstance<PermissionNode>()
         .filter { it.value && it.permission.startsWith(prefix) }
         .map { it.permission.removePrefix(prefix) }
         .filter(isValid)

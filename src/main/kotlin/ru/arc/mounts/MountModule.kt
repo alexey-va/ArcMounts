@@ -290,6 +290,7 @@ internal class MountModule(
                 summons = summonService,
                 quickSummons = quickSummonController,
                 menuRuntime = menuRuntime,
+                listProfiles = loadedOwnership::listProfiles,
                 transfers = { transfers },
                 scheduler = scheduler,
             )

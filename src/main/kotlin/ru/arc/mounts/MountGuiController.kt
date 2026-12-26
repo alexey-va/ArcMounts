@@ -19,8 +19,12 @@ import ru.arc.core.BukkitTaskScheduler
 import ru.arc.core.TaskScheduler
 import ru.arc.logging.ArcLogging.error
 import ru.arc.util.TextUtils
+import ru.arc.menu.MenuElementId
 import ru.arc.menu.MenuId
 import ru.arc.menu.MenuRegionId
+import ru.arc.paper.menu.PaperMenuClickHandler
+import ru.arc.paper.menu.PaperMenuContent
+import ru.arc.paper.menu.PaperMenuEntry
 import ru.arc.paper.menu.PaperMenuFrame
 import ru.arc.paper.menu.PaperMenuRuntime
 
@@ -51,6 +55,32 @@ private enum class MountFilter(
     val element: String = "filter-${name.lowercase()}"
 }
 
+/** Discarded on close or a fresh list entry. Never used to authorize an action. */
+private class MountListView(
+    val mounts: List<MountDefinition>,
+    val profiles: Map<String, MountProfile>,
+    val favoriteId: String?,
+    purpose: MountListPurpose,
+) {
+    val ordered = prioritizeUnlockedMounts(
+        mounts.filter { purpose != MountListPurpose.SHOP || it.price(1) != null },
+        favoriteId.takeIf { purpose == MountListPurpose.COLLECTION },
+    ) { profiles.getValue(it.id) }
+    val ownedCount = profiles.values.count(MountProfile::unlocked)
+    val icons = mutableMapOf<String, ItemStack>()
+    val categories = mutableMapOf<Triple<MountFilter, Int, Boolean>, ItemStack>()
+    val pageArrows = mutableMapOf<Pair<Int, Int>, Pair<ItemStack, ItemStack>>()
+    val switches = mutableMapOf<Boolean, ItemStack>()
+    lateinit var content: PaperMenuContent
+}
+
+private data class LevelOffer(val level: Int, val price: Double, val currency: String)
+
+private fun MountDefinition.nextOffer(profile: MountProfile): LevelOffer? {
+    val next = profile.level + 1
+    return price(next)?.let { LevelOffer(next, it, currency) }
+}
+
 private sealed interface ConfirmAction {
     data class Level(val level: Int) : ConfirmAction
     data object Glow : ConfirmAction
@@ -70,6 +100,9 @@ private class MountMenuHolder(
     val filter: MountFilter = MountFilter.ALL,
     val ownedOnly: Boolean = false,
     val purpose: MountListPurpose = MountListPurpose.COLLECTION,
+    val listView: MountListView? = null,
+    val levelOffer: LevelOffer? = null,
+    var purchasePending: Boolean = false,
     val mountsBySlot: Map<Int, String> = emptyMap(),
     val skinsBySlot: Map<Int, String> = emptyMap(),
     val abilitiesBySlot: Map<Int, String> = emptyMap(),
@@ -102,6 +135,8 @@ class MountGuiController(
     private val transfers: () -> MountTransferController? = { null },
     private val merchantAllowed: (Player) -> Boolean = MountMerchantGate::isAtMerchant,
     private val scheduler: TaskScheduler = BukkitTaskScheduler(plugin),
+    private val listProfiles: (MountPermissionSubject, List<MountDefinition>) -> Map<String, MountProfile> =
+        { viewer, mounts -> mounts.associate { it.id to ownership.profile(viewer, it) } },
 ) : Listener {
     @Volatile private var active = false
     private val holdersByInventory = java.util.IdentityHashMap<Inventory, MountMenuHolder>()
@@ -157,25 +192,18 @@ class MountGuiController(
         filter: MountFilter,
         ownedOnly: Boolean?,
         purpose: MountListPurpose,
+        previous: MountMenuHolder? = null,
     ) {
         val config = configProvider()
-        val catalog = catalogProvider()
-        val favoriteMountId = summons.favoriteMountId(player.uniqueId)
-        val subject = subject(player)
-        val profiles = catalog.all.associateWith { mount -> ownership.profile(subject, mount) }
-        val ownedCount = profiles.values.count(MountProfile::unlocked)
+        val view = previous?.listView ?: run {
+            val mounts = catalogProvider().all
+            MountListView(mounts, listProfiles(subject(player), mounts), summons.favoriteMountId(player.uniqueId), purpose)
+        }
         // Only the ordinary entry point chooses a mode. An empty category must never
         // quietly switch the player's collection to the full catalog.
-        val effectiveOwnedOnly = ownedOnly ?: (ownedCount > 0)
-        val eligible = catalog.all.filter { mount ->
-            (!effectiveOwnedOnly || profiles.getValue(mount).unlocked) &&
-                (purpose != MountListPurpose.SHOP || mount.price(1) != null)
-        }
-        val visible = prioritizeUnlockedMounts(
-            eligible.filter(filter::matches),
-            favoriteMountId.takeIf { purpose == MountListPurpose.COLLECTION },
-            profiles::getValue,
-        )
+        val effectiveOwnedOnly = ownedOnly ?: (view.ownedCount > 0)
+        val eligible = if (effectiveOwnedOnly) view.ordered.filter { view.profiles.getValue(it.id).unlocked } else view.ordered
+        val visible = eligible.filter(filter::matches)
         val baseContentSlots = layoutRegion(MOUNT_LIST, MOUNT_ENTRIES)
         val pageCount = (visible.size - 1).coerceAtLeast(0) / baseContentSlots.size + 1
         val page = requestedPage.coerceIn(0, pageCount - 1)
@@ -192,6 +220,7 @@ class MountGuiController(
                 filter = filter,
                 ownedOnly = effectiveOwnedOnly,
                 purpose = purpose,
+                listView = view,
                 mountsBySlot = slots,
             )
         val title = when (purpose) {
@@ -204,7 +233,11 @@ class MountGuiController(
             MountListPurpose.UPGRADES -> config.guiText("upgrades-title", "<#20252b><bold>Улучшения маунтов</bold>")
             MountListPurpose.TRADE -> config.guiText("trade-title", "<#20252b><bold>Передача маунтов</bold>")
         }
-        val inventory = frame(holder, title, full = false)
+        val handler = PaperMenuClickHandler { context -> onClick(context.event) }
+        val elements = mutableMapOf<MenuElementId, PaperMenuEntry>()
+        fun button(id: String, item: ItemStack) {
+            elements[MenuElementId.of(id)] = PaperMenuEntry(item, onClick = handler)
+        }
         if (visible.isEmpty()) {
             val filterEmpty = eligible.isNotEmpty()
             val emptyTitle = when {
@@ -220,32 +253,59 @@ class MountGuiController(
                     listOf("", "<#b8b8b8>Маунтов можно приобрести у Гектора", "<#b8b8b8>во дворе маунтов на спавне."),
                 )
             }
-            inventory.setItem(layoutSlot(menuId, "info"), items.styledItem(MountGuiItemRole.INFO, Material.PAPER, emptyTitle, lore))
-        }
-        slots.forEach { (slot, mountId) ->
-            val mount = catalog[mountId] ?: return@forEach
-            inventory.setItem(slot, items.mountIcon(mount, checkNotNull(profiles[mount]), favorite = mount.id == favoriteMountId, purpose = purpose))
-        }
-        inventory.setItem(layoutSlot(menuId, "previous"), items.pageItem(true, page + 1, pageCount))
-        inventory.setItem(layoutSlot(menuId, "next"), items.pageItem(false, page + 1, pageCount))
-        for (category in MountFilter.entries) {
-            val label = config.guiText("list.category-${category.name.lowercase()}", category.title)
-            inventory.setItem(
-                layoutSlot(menuId, category.element),
-                items.categoryItem(category.styleRole, category.icon, label, eligible.count(category::matches), category == filter),
+            elements[MenuElementId.of("info")] = PaperMenuEntry(
+                items.styledItem(MountGuiItemRole.INFO, Material.PAPER, emptyTitle, lore), enabled = false,
             )
         }
-        if (purpose == MountListPurpose.COLLECTION) {
-            inventory.setItem(layoutSlot(menuId, "collection"), items.collectionSwitchItem(effectiveOwnedOnly, ownedCount, catalog.all.size))
+        val entries = pageMounts.map { mount ->
+            val icon = view.icons.getOrPut(mount.id) {
+                items.mountIcon(mount, view.profiles.getValue(mount.id), favorite = mount.id == view.favoriteId, purpose = purpose)
+            }
+            PaperMenuEntry(icon, onClick = handler)
         }
-        show(player, holder)
+        val (back, forward) = view.pageArrows.getOrPut(page to pageCount) {
+            items.pageItem(true, page + 1, pageCount) to items.pageItem(false, page + 1, pageCount)
+        }
+        button("previous", back)
+        button("next", forward)
+        for (category in MountFilter.entries) {
+            val count = eligible.count(category::matches)
+            val selected = category == filter
+            val icon = view.categories.getOrPut(Triple(category, count, selected)) {
+                val label = config.guiText("list.category-${category.name.lowercase()}", category.title)
+                items.categoryItem(category.styleRole, category.icon, label, count, selected)
+            }
+            button(category.element, icon)
+        }
+        if (purpose == MountListPurpose.COLLECTION) {
+            button("collection", view.switches.getOrPut(effectiveOwnedOnly) {
+                items.collectionSwitchItem(effectiveOwnedOnly, view.ownedCount, view.mounts.size)
+            })
+        }
+        view.content = PaperMenuContent(
+            items.menuTitle(menuId, title),
+            elements = elements,
+            regions = if (entries.isEmpty()) emptyMap() else mapOf(MOUNT_ENTRIES to entries),
+        )
+        val current = menuRuntime.session(player)
+        val session = if (previous != null && previous.menuId == menuId && previous.ownedOnly == effectiveOwnedOnly &&
+            current != null && holdersByInventory[current.inventory] === previous
+        ) {
+            current.refresh()
+            current
+        } else {
+            current?.let { holdersByInventory.remove(it.inventory) }
+            menuRuntime.open(player, menuId) { view.content }
+        }
+        holder.backingInventory = session.inventory
+        holdersByInventory[session.inventory] = holder
         click(player)
     }
 
     /** Direct commands start a fresh, non-merchant navigation path. */
     fun openDetail(player: Player, mountId: String) = openDetail(player, mountId, null)
 
-    private fun openDetail(player: Player, mountId: String, parent: MountMenuHolder?) {
+    private fun openDetail(player: Player, mountId: String, parent: MountMenuHolder?, justUpgraded: Boolean = false) {
         val config = configProvider()
         val mount = catalogProvider()[mountId] ?: return openList(player)
         val profile = ownership.profile(subject(player), mount)
@@ -265,11 +325,14 @@ class MountGuiController(
         val stepSlots = if (showStep) options("step", tuning.walkingStepHeightsHundredths) else emptyMap()
         val sizeSlots = if (showSize) options("size", mount.sizeOptions.map { it.id }) else emptyMap()
         val abilitySlots = options("ability", mount.abilities.upgrades.map { it.id })
+        val purpose = parent?.purpose ?: MountListPurpose.COLLECTION
+        val purchaseAllowed = purchaseContextAllowed(player, purpose)
         val holder = MountMenuHolder(
             MountScreen.DETAIL,
             menuId,
             mount.id,
-            purpose = parent?.purpose ?: MountListPurpose.COLLECTION,
+            purpose = purpose,
+            levelOffer = if (purchaseAllowed && config.purchasesEnabled) mount.nextOffer(profile) else null,
             abilitiesBySlot = abilitySlots,
             speedPercentagesBySlot = speedSlots,
             stepHeightsBySlot = stepSlots,
@@ -278,11 +341,10 @@ class MountGuiController(
         )
         val inventory = frame(holder, config.detailTitle.replace("<mount>", escape(mount.displayName)), full = false)
         val favoriteId = summons.favoriteMountId(player.uniqueId)
-        val purchaseAllowed = purchaseContextAllowed(player, holder)
         inventory.setItem(layout.slot("icon").index, items.mountIcon(mount, profile, detailed = true, favorite = mount.id == favoriteId))
         inventory.setItem(layout.slot("favorite").index, items.favoriteItem(profile, mount.id == favoriteId))
         if (config.quickSummonWhistle) inventory.setItem(layout.slot("whistle").index, items.whistleMenuItem(player, favoriteId))
-        inventory.setItem(layout.slot("upgrade").index, items.levelsItem(mount, profile))
+        inventory.setItem(layout.slot("upgrade").index, items.levelsItem(mount, profile, purchaseAvailable = purchaseAllowed))
         inventory.setItem(layout.slot("summon").index, items.summonItem(profile, config.sessionDuration))
         if (profile.glowOwned || mount.glowPrice != null) {
             inventory.setItem(layout.slot("glow").index, items.glowItem(mount, profile, merchantAvailable = purchaseAllowed))
@@ -306,6 +368,11 @@ class MountGuiController(
             }
         }
         if (parent != null) inventory.setItem(layout.slot("back").index, backItem())
+        // A fast second physical click must not buy the next, more expensive tier.
+        if (justUpgraded && holder.levelOffer != null) {
+            holder.purchasePending = true
+            scheduler.runLater(5) { holder.purchasePending = false }
+        }
         show(player, holder)
         click(player)
     }
@@ -313,6 +380,7 @@ class MountGuiController(
     private fun openProgression(player: Player, mount: MountDefinition, parent: MountMenuHolder) {
         val config = configProvider()
         val profile = ownership.profile(subject(player), mount)
+        if (profile.unlocked) return openDetail(player, mount.id, parent)
         val holder = MountMenuHolder(
             MountScreen.PROGRESSION,
             MOUNT_PROGRESSION,
@@ -323,7 +391,7 @@ class MountGuiController(
         )
         val inventory = frame(holder, config.progressionTitle.replace("<mount>", escape(mount.displayName)), full = true)
         inventory.setItem(PROGRESSION_INFO_SLOT, items.progressionLevelsInfoItem(mount, profile))
-        val purchaseAllowed = purchaseContextAllowed(player, holder)
+        val purchaseAllowed = purchaseContextAllowed(player, holder.purpose)
         holder.levelCardsBySlot.forEach { (slot, level) ->
             inventory.setItem(slot, items.levelCardItem(mount, profile, level, merchantAvailable = purchaseAllowed))
         }
@@ -357,7 +425,7 @@ class MountGuiController(
             parent = parent,
         )
         val inventory = frame(holder, config.skinsTitle.replace("<mount>", escape(mount.displayName)), full = false)
-        val purchaseAllowed = purchaseContextAllowed(player, holder)
+        val purchaseAllowed = purchaseContextAllowed(player, holder.purpose)
         slots.forEach { (slot, skinId) ->
             inventory.setItem(slot, items.skinItem(mount, profile, skinId, merchantAvailable = purchaseAllowed))
         }
@@ -528,25 +596,26 @@ class MountGuiController(
         if (event.click == ClickType.LEFT) {
             when (slot) {
                 layoutSlot(holder.menuId, "previous") -> {
-                    if (holder.page > 0) openListPage(player, holder.page - 1, holder.filter, holder.ownedOnly, holder.purpose)
+                    if (holder.page > 0) openListPage(player, holder.page - 1, holder.filter, holder.ownedOnly, holder.purpose, holder)
                     return
                 }
                 layoutSlot(holder.menuId, "next") -> {
-                    if (holder.page + 1 < holder.pageCount) openListPage(player, holder.page + 1, holder.filter, holder.ownedOnly, holder.purpose)
+                    if (holder.page + 1 < holder.pageCount) openListPage(player, holder.page + 1, holder.filter, holder.ownedOnly, holder.purpose, holder)
                     return
                 }
                 layoutSlot(holder.menuId, "collection") -> {
-                    if (holder.purpose == MountListPurpose.COLLECTION) openListPage(player, 0, holder.filter, !holder.ownedOnly, holder.purpose)
+                    if (holder.purpose == MountListPurpose.COLLECTION) openListPage(player, 0, holder.filter, !holder.ownedOnly, holder.purpose, holder)
                     return
                 }
             }
             MountFilter.entries.firstOrNull { layoutSlot(holder.menuId, it.element) == slot }?.let { filter ->
-                if (filter != holder.filter) openListPage(player, 0, filter, holder.ownedOnly, holder.purpose)
+                if (filter != holder.filter) openListPage(player, 0, filter, holder.ownedOnly, holder.purpose, holder)
                 return
             }
         }
         val mount = holder.mountsBySlot[slot]?.let(catalogProvider()::get) ?: return
         val profile = ownership.profile(subject(player), mount)
+        if (holder.listView?.profiles?.get(mount.id)?.unlocked != profile.unlocked) return reopenHolder(player, holder)
         when {
             !profile.unlocked -> {
                 if (holder.purpose == MountListPurpose.SHOP && event.click == ClickType.LEFT &&
@@ -554,7 +623,7 @@ class MountGuiController(
                 ) openProgression(player, mount, holder)
             }
             event.click == ClickType.RIGHT -> openDetail(player, mount.id, holder)
-            holder.purpose == MountListPurpose.UPGRADES -> openProgression(player, mount, holder)
+            holder.purpose == MountListPurpose.UPGRADES -> openDetail(player, mount.id, holder)
             holder.purpose == MountListPurpose.TRADE -> transfers()?.confirm(player, mount.id) { reopenHolder(player, holder) }
             holder.purpose == MountListPurpose.SHOP -> openDetail(player, mount.id, holder)
             else -> summon(player, mount)
@@ -565,6 +634,7 @@ class MountGuiController(
         val mount = holder.mountId?.let(catalogProvider()::get) ?: return openList(player)
         val profile = ownership.profile(subject(player), mount)
         holder.levelCardsBySlot[slot]?.let { level ->
+            if (profile.unlocked) return reopenHolder(player, holder)
             if (
                 level == profile.level + 1 &&
                 mount.price(level) != null &&
@@ -593,7 +663,7 @@ class MountGuiController(
         when (slot) {
             layout.slot("favorite").index -> if (summons.favoriteMountId(player.uniqueId) != mount.id) selectFavorite(player, mount, holder)
             layout.slot("summon").index -> summon(player, mount)
-            layout.slot("upgrade").index -> openProgression(player, mount, holder)
+            layout.slot("upgrade").index -> buyNextLevel(player, holder, mount, profile, slot)
             layout.slot("whistle").index -> {
                 val hasFavorite = summons.favoriteMountId(player.uniqueId) != null
                 val hasWhistle = player.inventory.contents.any(quickSummons::isWhistle)
@@ -652,6 +722,26 @@ class MountGuiController(
                     }
                 }
             }
+        }
+    }
+
+    private fun buyNextLevel(player: Player, holder: MountMenuHolder, mount: MountDefinition, profile: MountProfile, slot: Int) {
+        val offer = holder.levelOffer ?: return
+        if (holder.purchasePending || previousHolder(player) !== holder) return
+        if (offer != mount.nextOffer(profile) || !configProvider().purchasesEnabled || !requireMerchantForPurchase(player, holder)) {
+            return reopenHolder(player, holder)
+        }
+        holder.purchasePending = true
+        holder.backingInventory.setItem(
+            slot,
+            items.styledItem(
+                MountGuiItemRole.LEVELS, Material.EXPERIENCE_BOTTLE,
+                configProvider().guiText("confirm.loading-name", "<#969696>Покупка выполняется…"), emptyList(),
+            ),
+        )
+        refresh(player, holder)
+        purchases.purchaseLevel(subject(player), mount, offer.level) { result ->
+            handlePurchaseResult(player, mount, result, holder, directLevel = true)
         }
     }
 
@@ -758,12 +848,10 @@ class MountGuiController(
         mount: MountDefinition,
         result: MountPurchaseResult,
         holder: MountMenuHolder,
+        directLevel: Boolean = false,
     ) {
         if (!active || !player.isOnline) return
-        val purchase = holder.screen == MountScreen.CONFIRM
-        fun restoreScreen() {
-            if (previousHolder(player) === holder) reopenHolder(player, if (purchase) holder.parent else holder)
-        }
+        val purchase = directLevel || holder.screen == MountScreen.CONFIRM
         when (result) {
             MountPurchaseResult.Success -> {
                 val update = summons.refreshActive(player, mount)
@@ -782,20 +870,13 @@ class MountGuiController(
                     }
                 send(player, path, fallback)
                 click(player)
-                restoreScreen()
             }
             MountPurchaseResult.Busy -> send(player, "purchase-busy", "<yellow>Предыдущая операция ещё выполняется.")
-            MountPurchaseResult.AlreadyOwned -> {
-                send(player, "already-owned", "<yellow>Это уже выбрано или куплено.")
-                restoreScreen()
-            }
+            MountPurchaseResult.AlreadyOwned -> send(player, "already-owned", "<yellow>Это уже выбрано или куплено.")
             MountPurchaseResult.InvalidLevel -> send(player, "invalid-level", "<red>Сначала купите предыдущий уровень.")
             MountPurchaseResult.NotUnlocked -> send(player, "not-unlocked", "<red>Сначала разблокируйте маунта или облик.")
             MountPurchaseResult.NotForSale -> send(player, "not-for-sale", "<red>Это улучшение нельзя купить.")
-            MountPurchaseResult.MerchantRequired -> {
-                send(player, "merchant-required", "<yellow>Покупки доступны только рядом с Гектором или Эммой на спавне.")
-                restoreScreen()
-            }
+            MountPurchaseResult.MerchantRequired -> send(player, "merchant-required", "<yellow>Покупки доступны только рядом с Гектором или Эммой на спавне.")
             MountPurchaseResult.PurchasesDisabled -> purchasesDisabled(player)
             MountPurchaseResult.EconomyUnavailable -> send(player, "economy-unavailable", "<red>Экономика временно недоступна.")
             MountPurchaseResult.InsufficientFunds -> send(player, "not-enough-money", "<red>Недостаточно денег.")
@@ -808,6 +889,15 @@ class MountGuiController(
             -> {
                 error("Mount purchase requires manual review for {} / {}", player.name, mount.id)
                 send(player, "purchase-manual-review", "<dark_red>Покупка приостановлена для безопасной проверки. Повторно не покупайте; обратитесь к администрации.")
+            }
+        }
+        if (previousHolder(player) === holder) {
+            if (directLevel) {
+                openDetail(player, mount.id, holder.parent, justUpgraded = result == MountPurchaseResult.Success)
+            } else if (result == MountPurchaseResult.Success || result == MountPurchaseResult.AlreadyOwned ||
+                result == MountPurchaseResult.MerchantRequired
+            ) {
+                reopenHolder(player, if (purchase) holder.parent else holder)
             }
         }
         if (result != MountPurchaseResult.Success && result != MountPurchaseResult.AlreadyOwned) bass(player)
@@ -916,8 +1006,8 @@ class MountGuiController(
         }
     }
 
-    private fun purchaseContextAllowed(player: Player, holder: MountMenuHolder): Boolean =
-        holder.purpose in setOf(MountListPurpose.SHOP, MountListPurpose.UPGRADES) && merchantAllowed(player)
+    private fun purchaseContextAllowed(player: Player, purpose: MountListPurpose): Boolean =
+        purpose in setOf(MountListPurpose.SHOP, MountListPurpose.UPGRADES) && merchantAllowed(player)
 
     private fun requireMerchantForPurchase(player: Player, holder: MountMenuHolder): Boolean {
         if (holder.purpose !in setOf(MountListPurpose.SHOP, MountListPurpose.UPGRADES)) {

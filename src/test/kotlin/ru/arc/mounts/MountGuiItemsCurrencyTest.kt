@@ -3,6 +3,7 @@ package ru.arc.mounts
 import io.kotest.matchers.shouldBe
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.spyk
 import net.kyori.adventure.text.Component
 import net.kyori.adventure.text.TextComponent
 import net.kyori.adventure.text.TranslatableComponent
@@ -11,6 +12,7 @@ import net.kyori.adventure.text.format.Style
 import net.kyori.adventure.text.format.TextDecoration
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer
 import org.bukkit.Material
+import org.bukkit.inventory.ItemStack
 import org.junit.jupiter.api.Test
 import ru.arc.config.TestConfig
 import ru.arc.TestBase
@@ -46,17 +48,98 @@ class MountGuiItemsCurrencyTest : TestBase() {
     }
 
     @Test
-    fun `bundled currency remains portable fallback and exposes separate upgrade footer rows`() {
+    fun `upgrades list opens the card and the shop still previews the first purchase`() {
         val config = bundledMountConfigForCurrency()
+        val items = MountGuiItems({ config }, mockk(relaxed = true))
+        val mount = checkNotNull(config.catalog()["pig"])
+        val profile = MountProfile(1, false, false)
 
-        config.guiText("common.price-tokens", "") shouldBe
-            "<color:#8c8c8c>Цена: <color:#ffacd5><price> <currency>"
-        config.guiText("currencies.tokens", "<missing>") shouldBe "<color:#ffacd5>жетонов"
-        config.guiText("list.mount-upgrades-level-footer", "") shouldBe
-            "<lmb><color:#e6fff3> — повысить уровень"
-        config.guiText("list.configure-footer", "") shouldBe
-            "<rmb><color:#e6fff3> — настроить"
+        for (level in listOf(1, mount.maxLevel)) {
+            val entry = items.mountIcon(mount, profile.copy(level = level), purpose = MountListPurpose.UPGRADES)
+            entry.plainLore().last() shouldBe "ЛКМ — открыть карточку"
+            entry.controlKeys() shouldBe listOf("arc.ui.control.lmb")
+        }
+        val shop = items.mountIcon(mount, profile.copy(level = 0), purpose = MountListPurpose.SHOP)
+        shop.plainLore().last() shouldBe "ЛКМ — посмотреть уровни"
+        shop.controlKeys() shouldBe listOf("arc.ui.control.lmb")
     }
+
+    @Test
+    fun `the level button names one upgrade and shows its effect and exact currency before the click`() {
+        val config = spyk(bundledMountConfigForCurrency())
+        every { config.purchasesEnabled } returns true
+        every { config.guiStyle(MountGuiItemRole.LEVELS) } returns MountGuiItemStyle(Material.PAPER, 51800)
+        val items = MountGuiItems({ config }, mockk(relaxed = true))
+        val catalog = config.catalog()
+        val profile = MountProfile(1, false, false)
+        val pig = items.levelsItem(checkNotNull(catalog["pig"]), profile, purchaseAvailable = true)
+        pig.type shouldBe Material.PAPER
+        pig.customModelDataOrNull shouldBe 51800
+        pig.plainName() shouldBe "Уровень 1 → 2"
+        pig.plainLore() shouldBe listOf(
+            "", "Скорость: 1.65 → 2.7", "Макс. подъём: 1.10 → 2.00 блока",
+            "Цена: 60K💰", "", "ЛКМ — повысить уровень",
+        )
+        val zombie = items.levelsItem(checkNotNull(catalog["zombie"]), profile.copy(level = 2), purchaseAvailable = true)
+        zombie.plainName() shouldBe "Уровень 2 → 3"
+        zombie.plainLore() shouldBe listOf(
+            "", "Скорость: 2.25 → 4.8", "Макс. подъём: 2.00 → 4.00 блока",
+            "Цена: 75\uE516", "", "ЛКМ — повысить уровень",
+        )
+        for ((item, glyph) in listOf(pig to "💰", zombie to "\uE516")) {
+            item.controlKeys() shouldBe listOf("arc.ui.control.lmb")
+            val meta = item.itemMeta
+            val lore = checkNotNull(meta.lore())
+            val currency = lore.flatMap { it.textParts() }.single { it.content() == glyph }
+            currency.color() shouldBe NamedTextColor.WHITE
+            currency.decoration(TextDecoration.BOLD) shouldBe TextDecoration.State.FALSE
+            (listOf(checkNotNull(meta.displayName())) + lore).forEach {
+                it.decoration(TextDecoration.ITALIC) shouldBe TextDecoration.State.FALSE
+            }
+        }
+        val flying = items.levelsItem(testMount(), profile.copy(selectedSpeedPercentage = 50), purchaseAvailable = true)
+        flying.plainLore() shouldBe listOf("", "Скорость: 0.2 → 0.3", "Цена: 100K💰", "", "ЛКМ — повысить уровень")
+    }
+
+    @Test
+    fun `the level button never offers a payment when the level or merchant is unavailable`() {
+        val config = spyk(bundledMountConfigForCurrency())
+        val items = MountGuiItems({ config }, mockk(relaxed = true))
+        val mount = checkNotNull(config.catalog()["pig"])
+        val profile = MountProfile(1, false, false)
+        every { config.purchasesEnabled } returns false
+        val disabled = items.levelsItem(mount, profile, purchaseAvailable = true)
+        every { config.purchasesEnabled } returns true
+        val remote = items.levelsItem(mount, profile, purchaseAvailable = false)
+        for (button in listOf(disabled, remote)) {
+            button.controlKeys() shouldBe emptyList()
+            button.plainLore().last().contains("Гектор") shouldBe true
+        }
+
+        val max = items.levelsItem(mount, profile.copy(level = mount.maxLevel), purchaseAvailable = true)
+        max.plainName() shouldBe "Уровень 3 · максимум"
+        max.plainLore() shouldBe listOf("", "Скорость: 5.6", "Макс. подъём: 4.00 блока")
+        val locked = items.levelsItem(mount, profile.copy(level = 0), purchaseAvailable = true)
+        locked.plainLore() shouldBe listOf("", "Сначала получите маунта")
+        val special = testMount().let { base ->
+            base.copy(levels = base.levels.mapIndexed { i, level -> if (i == 1) level.copy(price = null) else level })
+        }
+        val unpriced = items.levelsItem(special, profile, purchaseAvailable = true)
+        unpriced.plainLore() shouldBe listOf("", special.acquisition)
+        for (button in listOf(max, locked, unpriced)) {
+            button.controlKeys() shouldBe emptyList()
+            button.plainLore().none { "Цена" in it || "💰" in it || "\uE516" in it } shouldBe true
+        }
+    }
+
+    private fun ItemStack.plainName() = PlainTextComponentSerializer.plainText().serialize(checkNotNull(itemMeta.displayName()))
+
+    private fun ItemStack.plainLore() = checkNotNull(itemMeta.lore()).map(PlainTextComponentSerializer.plainText()::serialize)
+
+    private fun ItemStack.controlKeys() = checkNotNull(itemMeta.lore()).flatMap { it.controls() }.map { it.key() }
+
+    private fun Component.textParts(): List<TextComponent> =
+        listOfNotNull(this as? TextComponent) + children().flatMap { it.textParts() }
 
     @Test
     fun `passenger capacity appears once and boarding belongs only on the detail card`() {

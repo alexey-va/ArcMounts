@@ -92,7 +92,7 @@ gui:
       back-name: "<#92bed8>Назад"
       price: "<#8c8c8c>Цена: <#ffacd5><price><white><bold:false>💰</bold></white>"
       price-vault: "<#8c8c8c>Цена: <#ffacd5><price><white><bold:false>💰</bold></white>"
-      price-tokens: "<#8c8c8c>Цена: <#ffacd5><price> <currency>"
+      price-tokens: "<#8c8c8c>Цена: <#ffacd5><price><currency>"
       balance: "<#8c8c8c>Баланс: <#ffacd5><balance><white><bold:false>💰</bold></white>"
       remaining: "<#8c8c8c>Останется: <#ffacd5><remaining><white><bold:false>💰</bold></white>"
       missing: "<#c42323>Не хватает: <#ffacd5><missing><white><bold:false>💰</bold></white>"
@@ -101,7 +101,7 @@ gui:
       duration-minutes: "<value> мин"
       duration-seconds: "<value> сек"
     currencies:
-      tokens: "<#ffacd5>жетонов"
+      tokens: "<white><bold:false></bold></white>"
     list:
       type-walking-color: "<gray>"
       type-flying-color: "<green>"
@@ -128,7 +128,7 @@ gui:
       next-name: "<#92bed8>Следующая страница"
       next-footer: "<lmb><#e6fff3> — далее"
       page: "<#b8b8b8>Страница <#e6fff3><page>/<pages>"
-      mount-upgrades-level-footer: "<lmb><#e6fff3> — повысить уровень"
+      mount-upgrades-level-footer: "<lmb><#e6fff3> — открыть карточку"
       configure-footer: "<rmb><#e6fff3> — настроить"
       trade-footer: "<lmb><#e6fff3> — передать"
       view-levels-footer: "<lmb><#e6fff3> — посмотреть уровни"
@@ -243,6 +243,11 @@ gui:
       whistle-available-name: "<#ffacd5>Получить свисток"
       whistle-available-lore:
         - "<#b8b8b8>Призывает любимого маунта."
+    settings:
+      level-up-name: "<#92bed8>Уровень <level> <#8c8c8c>→ <#2bba43><next-level>"
+      level-max-name: "<#2bba43>Уровень <level> · максимум"
+      level-locked-name: "<#969696>Повышение недоступно"
+      level-up-footer: "<lmb><#e6fff3> — повысить уровень"
     progression:
       tuning-title: "<#20252b><bold><mount></bold>"
       back-description: "<#8c8c8c>Вернуться к маунту."
