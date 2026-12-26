@@ -28,11 +28,70 @@ import ru.arc.config.ConfigManager
 import ru.arc.core.TaskScheduler
 import ru.arc.paper.testing.MockBukkitTestRuntime
 import java.nio.file.Files
+import java.time.Duration
 import java.util.UUID
 import java.util.function.Consumer
 import java.util.logging.Logger
 
 class MountAquaticLifecycleTest : StringSpec({
+    "sprint respects the cap and manual ascent and descent steer before the body catches up" {
+        withAquaticConfig { config ->
+            val mount = checkNotNull(config.catalog()["elder_guardian"])
+            val fixture = AquaticFixture(config, mount, level = 3)
+            fixture.summon() shouldBe MountSpawnResult.SUCCESS
+            fixture.pitch = 90f
+            fixture.input = MountInputState(forward = true, sprint = true)
+            repeat(30) { fixture.tick() }
+            fixture.velocity.length() shouldBe (config.maximumSpeedBlocksPerTick plusOrMinus 1.0e-7)
+            (fixture.velocity.y < 0.0) shouldBe true
+
+            fixture.input = fixture.input.copy(jump = true)
+            fixture.tick()
+            (fixture.velocity.y > 0.0 && fixture.velocity.y <= config.maximumVerticalSpeed) shouldBe true
+            fixture.pitch = -90f
+            fixture.yaw = 90f
+            fixture.input = fixture.input.copy(jump = false, sneak = true)
+            fixture.tick()
+            (fixture.velocity.x < 0.0 && fixture.velocity.y < 0.0) shouldBe true
+            fixture.velocity.z shouldBe (0.0 plusOrMinus 1.0e-9)
+            fixture.bodyYaw shouldBe 23.04f
+            verify { fixture.body.setRotation(23.04f, 0f) }
+            repeat(3) { fixture.tick() }
+            fixture.bodyYaw shouldBe 90f
+
+            fixture.input = MountInputState(forward = true)
+            fixture.pitch = 0f
+            fixture.tick()
+            fixture.velocity.length() shouldBe (mount.speed(3) * config.swimmingSpeedScale plusOrMinus 1.0e-9)
+            fixture.input = MountInputState()
+            fixture.yaw = -90f
+            fixture.tick()
+            fixture.velocity.length() shouldBe 0.0
+            fixture.bodyYaw shouldBe 90f
+            fixture.input = MountInputState(jump = true)
+            fixture.tick()
+            (fixture.velocity.y > 0.0) shouldBe true
+            fixture.bodyYaw shouldBe 90f
+            verify(exactly = 0) { fixture.player.setRotation(any<Float>(), any<Float>()) }
+        }
+    }
+
+    "a gradual brake cannot carry full horizontal speed into a vertical climb" {
+        withAquaticConfig { bundled ->
+            val config = spyk(bundled)
+            every { config.maximumVerticalSpeed } returns 0.2
+            every { config.motionTiming } returns MountMotionTiming(Duration.ZERO, Duration.ofMillis(350), Duration.ofMillis(200))
+            val fixture = AquaticFixture(config, checkNotNull(config.catalog()["dolphin"]), level = 3)
+            fixture.summon() shouldBe MountSpawnResult.SUCCESS
+            fixture.input = MountInputState(forward = true)
+            fixture.tick()
+            (fixture.velocity.z > 0.2) shouldBe true
+            fixture.input = MountInputState(jump = true)
+            fixture.tick()
+            fixture.velocity.y shouldBe 0.2
+        }
+    }
+
     "all aquatic catalog mounts retain the summon gate and get five continuous dry seconds" {
         withAquaticConfig { config ->
             val swimming = config.catalog().all.filter { it.movement == MountMovement.SWIMMING }
@@ -103,8 +162,11 @@ class MountAquaticLifecycleTest : StringSpec({
                 fixture.input = MountInputState(backward = true)
                 fixture.yaw = 0f
                 fixture.tick()
-                fixture.velocity.z shouldBe (-definition.levels[level - 1].speed * config.swimmingSpeedScale plusOrMinus 1.0e-9)
+                val target = definition.speed(level) * config.swimmingSpeedScale
+                (fixture.velocity.z < 0.0 && -fixture.velocity.z < target) shouldBe true
                 fixture.velocity.y shouldBe (0.0 plusOrMinus 1.0e-9)
+                repeat(12) { fixture.tick() }
+                fixture.velocity.z shouldBe (-target plusOrMinus target * 0.01)
                 println("AQUATIC_ARC mount=${definition.id} level=$level height=${peak - start.y} distance=${fixture.position.z - start.z} ticks=$airborneTicks")
                 fixture.controller.stopAll()
             }
@@ -167,7 +229,9 @@ class MountAquaticLifecycleTest : StringSpec({
                 fixture.materialOverride = material
                 fixture.input = MountInputState(forward = true)
                 fixture.tick(1)
-                fixture.velocity.z shouldBe (0.52 * 0.45 plusOrMinus 1.0e-9)
+                val firstStep = fixture.velocity.z
+                fixture.tick()
+                (firstStep > 0.0 && firstStep < fixture.velocity.z && fixture.velocity.z < 0.52 * 0.45) shouldBe true
                 fixture.materialOverride = null
                 fixture.waterOverride = false
                 fixture.tick(1)
@@ -223,6 +287,8 @@ private class AquaticFixture(private val config: MountModuleConfig, private val 
     var velocity = Vector()
     var input = MountInputState()
     var yaw = 0f
+    var pitch = 0f
+    var bodyYaw = 0f
     var waterOverride: Boolean? = null
     var materialOverride: Material? = null
     var wallZ = Double.POSITIVE_INFINITY
@@ -232,7 +298,7 @@ private class AquaticFixture(private val config: MountModuleConfig, private val 
     private var cachedInWater = true
     val inWater: Boolean get() = waterOverride ?: cachedInWater
     private var now = System.currentTimeMillis()
-    private val player = mockk<Player>(relaxed = true)
+    val player = mockk<Player>(relaxed = true)
     private val world = mockk<World>(relaxed = true)
     private val block = mockk<Block>(relaxed = true)
     private val riders = mutableListOf<Entity>()
@@ -270,7 +336,7 @@ private class AquaticFixture(private val config: MountModuleConfig, private val 
         every { player.name } returns "AquaticPilot"
         every { player.isOnline } returns true
         every { player.world } returns world
-        every { player.location } answers { Location(world, position.x, position.y, position.z, yaw, 0f) }
+        every { player.location } answers { Location(world, position.x, position.y, position.z, yaw, pitch) }
         every { player.isInWater } answers { inWater }
         every { player.currentInput } returns controls
         every { player.vehicle } answers { if (riders.isEmpty()) null else body }
@@ -289,6 +355,7 @@ private class AquaticFixture(private val config: MountModuleConfig, private val 
         every { body.addPassenger(any()) } answers { riders.add(firstArg()); true }
         every { body.velocity } answers { velocity.clone() }
         every { body.velocity = any() } answers { velocity = firstArg<Vector>().clone() }
+        every { body.bodyYaw = any() } answers { bodyYaw = firstArg() }
         every { server.getPlayer(player.uniqueId) } returns player
         every { server.getEntity(body.uniqueId) } returns body
         every { world.spawnEntity(any<Location>(), any<EntityType>(), any<CreatureSpawnEvent.SpawnReason>(), any<Consumer<Entity>>()) } answers {

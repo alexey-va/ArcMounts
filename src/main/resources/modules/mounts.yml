@@ -20,7 +20,7 @@ passengers:
   mounts: {}
 
 quick-summon:
-  # Uses the client's "swap item with offhand" action, F by default, while sneaking.
+  # The player can assign quick summon to the offhand shortcut in the main menu.
   sneak-swap-hands: true
   # Reusable PDC-marked goat horn issued from the mount details menu.
   whistle: true
@@ -35,10 +35,11 @@ movement:
   walking-speed-scale: 0.16
   flying-speed-scale: 0.55
   swimming-speed-scale: 0.45
-  # Zero disables ARC inertia, including reversals. Native player-flight keeps vanilla physics.
-  acceleration-time: 0ms
+  # Time to reach 95% speed, immediate release, and time for a 90-degree turn.
+  # Explicit zeros keep instant controls. Native flight keeps vanilla physics.
+  acceleration-time: 250ms
   deceleration-time: 0ms
-  turn-time: 0ms
+  turn-time: 200ms
   sprint-multiplier: 1.15
   jump-velocity: 0.5
   vertical-speed-ratio: 0.75
@@ -52,7 +53,7 @@ movement:
 tuning:
   # Free player-selected percentage of the maximum speed unlocked by the current level.
   speed-percentages: [50, 65, 80, 90, 100]
-  # Walking mounts only. Higher values intentionally let mounts climb walls.
+  # Walking mounts start at 1.10. Higher unlocked steps require an explicit choice.
   walking-step-heights: [1.10, 1.50, 2.00, 3.00, 4.00]
   # Level 1 clears ordinary blocks; levels 2 and 3 unlock two- and four-block climbing.
   walking-max-step-height-by-level: [1.10, 2.00, 4.00]
@@ -74,18 +75,18 @@ gui:
   copy:
     common:
       blank: ""
-      action-footer: "<#8c8c8c>[<#92bed8>▶<#8c8c8c>] <#92bed8>ЛКМ<#e6fff3> — <action>"
-      action-footer-warning: "<#8c8c8c>[<#ff9f0f>▶<#8c8c8c>] <#ff9f0f>ЛКМ<#e6fff3> — <action>"
-      footer-back: "<#8c8c8c>[<#92bed8>▶<#8c8c8c>] <#92bed8>ЛКМ<#e6fff3> — вернуться"
-      footer-open: "<#8c8c8c>[<#92bed8>▶<#8c8c8c>] <#92bed8>ЛКМ<#e6fff3> — открыть"
-      footer-open-purchase: "<#8c8c8c>[<#92bed8>▶<#8c8c8c>] <#92bed8>ЛКМ<#e6fff3> — открыть покупку"
-      footer-select: "<#8c8c8c>[<#92bed8>▶<#8c8c8c>] <#92bed8>ЛКМ<#e6fff3> — выбрать"
-      footer-summon: "<#8c8c8c>[<#92bed8>▶<#8c8c8c>] <#92bed8>ЛКМ<#e6fff3> — призвать"
-      footer-enable: "<#8c8c8c>[<#92bed8>▶<#8c8c8c>] <#92bed8>ЛКМ<#e6fff3> — включить"
-      footer-disable: "<#8c8c8c>[<#92bed8>▶<#8c8c8c>] <#92bed8>ЛКМ<#e6fff3> — выключить"
-      footer-get: "<#8c8c8c>[<#92bed8>▶<#8c8c8c>] <#92bed8>ЛКМ<#e6fff3> — получить"
-      footer-buy: "<#8c8c8c>[<#ff9f0f>▶<#8c8c8c>] <#ff9f0f>ЛКМ<#e6fff3> — купить"
-      footer-cancel: "<#8c8c8c>[<#92bed8>▶<#8c8c8c>] <#92bed8>ЛКМ<#e6fff3> — отменить"
+      action-footer: "<lmb><#e6fff3> — <action>"
+      action-footer-warning: "<lmb><#e6fff3> — <action>"
+      footer-back: "<lmb><#e6fff3> — вернуться"
+      footer-open: "<lmb><#e6fff3> — открыть"
+      footer-open-purchase: "<lmb><#e6fff3> — открыть покупку"
+      footer-select: "<lmb><#e6fff3> — выбрать"
+      footer-summon: "<lmb><#e6fff3> — призвать"
+      footer-enable: "<lmb><#e6fff3> — включить"
+      footer-disable: "<lmb><#e6fff3> — выключить"
+      footer-get: "<lmb><#e6fff3> — получить"
+      footer-buy: "<lmb><#e6fff3> — купить"
+      footer-cancel: "<lmb><#e6fff3> — отменить"
       selected: "<#2bba43>Выбрано"
       purchases-at-spawn: "<#ff9f0f>Покупка: Гектор или Эмма во дворе маунтов на спавне."
       back-name: "<#92bed8>Назад"
@@ -113,26 +114,24 @@ gui:
       rarity-rare: "<aqua>Редкий"
       rarity-epic: "<light_purple>Эпический"
       rarity-legendary: "<gold>Легендарный"
+      owned-title: "<#20252b><bold>Мои маунты</bold>"
+      catalog-title: "<#20252b><bold>Каталог маунтов</bold>"
+      show-catalog: "<#ffcf70>Каталог маунтов"
+      show-owned: "<#ffcf70>Мои маунты"
+      owned-count: "<#b8b8b8>Получено <#e6fff3><owned> из <total>"
+      category-all: "Все"
+      category-flying: "Воздух"
+      category-walking: "Земля"
+      category-swimming: "Вода"
       previous-name: "<#92bed8>Предыдущая страница"
-      previous-action: "перейти назад"
-      previous-footer: "<#8c8c8c>[<#92bed8>▶<#8c8c8c>] <#92bed8>ЛКМ<#e6fff3> — перейти назад"
+      previous-footer: "<lmb><#e6fff3> — назад"
       next-name: "<#92bed8>Следующая страница"
-      next-action: "перейти вперёд"
-      next-footer: "<#8c8c8c>[<#92bed8>▶<#8c8c8c>] <#92bed8>ЛКМ<#e6fff3> — перейти вперёд"
-      page: "<#8c8c8c>Страница: <#e6fff3><page>/<pages>"
-      filter-name: "<#92bed8>Фильтр коллекции"
-      filter-category-all: "Все"
-      filter-category-flying: "Воздушные"
-      filter-category-walking: "Наземные"
-      filter-category-swimming: "Водные"
-      filter-show-all: "только полученные"
-      filter-show-owned: "только полученные"
-      filter-stats:
-        - "<#8c8c8c>Категория: <#e6fff3><category>"
-        - "<#8c8c8c>Показано: <#e6fff3><shown>/<total>"
-      filter-footer: "<#8c8c8c>[<#92bed8>▶<#8c8c8c>] <#92bed8>ЛКМ<#b8b8b8> — сменить категорию"
-      mount-upgrades-level-footer: "<#92bed8>ЛКМ<#e6fff3> — повышение уровня"
-      mount-upgrades-ability-footer: "<#ff9f0f>ПКМ<#e6fff3> — покупка улучшений"
+      next-footer: "<lmb><#e6fff3> — далее"
+      page: "<#b8b8b8>Страница <#e6fff3><page>/<pages>"
+      mount-upgrades-level-footer: "<lmb><#e6fff3> — повысить уровень"
+      configure-footer: "<rmb><#e6fff3> — настроить"
+      trade-footer: "<lmb><#e6fff3> — передать"
+      view-levels-footer: "<lmb><#e6fff3> — посмотреть уровни"
       empty-title: "<#ffcf70>Коллекция пока пуста"
       empty-filter-title: "<#ffcf70>В этой категории пока пусто"
       empty-shop-title: "<#ffcf70>Магазин пока пуст"
@@ -148,33 +147,13 @@ gui:
         - "<#b8b8b8>Нет доступных маунтов."
       mount-owned-name: "<#ffacd5><mount>"
       mount-owned-core:
-        - "<#2bba43>✔ Получен"
-        - "<rarity>"
-        - ""
-        - "<#8c8c8c>Тип: <type-value>"
-        - "<#8c8c8c>Уровень: <#e6fff3><level>/<max-level>"
-        - "<#8c8c8c>Облик: <#e6fff3><skin>"
-      mount-owned-footer: "<#8c8c8c>[<#92bed8>▶<#8c8c8c>] <#92bed8>ЛКМ<#e6fff3> — призвать <#8c8c8c>· <#92bed8>ПКМ<#e6fff3> — открыть"
-      features-title: "<#92bed8>Особенности"
-      feature-name: "<#ffacd5>• <feature>"
-      feature-description: "<#8c8c8c>  <feature-description>"
+        - "<type-value> <#8c8c8c>· <#e6fff3>Уровень <level>/<max-level>"
+      feature-name: "<#ffacd5><feature>"
       passenger-feature-name: "Пассажирские места: <passengers>"
-      passenger-feature-description: "Дополнительных мест: <passengers>"
-      passenger-feature-action: "<#8c8c8c>  <#92bed8>ПКМ по маунту<#e6fff3> — сесть пассажиром"
-      mount-acquirable-name: "<#92bed8><mount>"
-      mount-acquirable-core:
-        - "<#ff9f0f>Доступен к получению"
-        - "<rarity>"
-        - ""
-        - "<#8c8c8c>Получение: <#e6fff3><acquisition>"
-      mount-acquirable-footer: "<#8c8c8c>[<#92bed8>▶<#8c8c8c>] <#92bed8>ЛКМ<#e6fff3> — открыть получение"
-      mount-locked-name: "<#c42323><mount>"
+      mount-locked-name: "<#ff9d87><mount>"
       mount-locked-core:
-        - "<#c42323>✘ Не получен"
-        - "<rarity>"
-        - ""
-        - "<#8c8c8c>Получение: <#e6fff3><acquisition>"
-      back-description: "<#8c8c8c>Вернуться в главное меню."
+        - "<type-value> <#8c8c8c>· <rarity>"
+        - "<#e6fff3><acquisition>"
     detail:
       back-description: "<#8c8c8c>Вернуться к коллекции."
       abilities-title: "<#20252b><bold>Способности: <mount></bold>"
@@ -190,7 +169,7 @@ gui:
       innate-ability-line: "<#8c8c8c>Особенность: <#ffacd5><ability>"
       innate-description: "<#8c8c8c><ability-description>"
       passenger-feature-line: "<#8c8c8c>Особенность: <#ffacd5>Пассажирские места: <passengers>"
-      passenger-feature-action: "<#8c8c8c><#92bed8>ПКМ по маунту<#e6fff3> — сесть пассажиром"
+      passenger-feature-action: "<rmb><#e6fff3> по маунту — сесть пассажиром"
       effect-owned-line: "<#8c8c8c>Эффект: <#ffacd5><ability>"
       upgrade-available-line: "<#8c8c8c>Улучшение: <#92bed8><ability> <#969696>(не куплено)"
       behavior-line: "<#8c8c8c>Особенность: <#ffacd5><feature>"
@@ -211,22 +190,14 @@ gui:
       favorite-selected-name: "<#ffacd5>Любимый маунт"
       favorite-selected-lore:
         - "<#2bba43>Выбран для быстрого призыва."
-        - ""
-        - "<#8c8c8c>Shift + F или свисток — призвать."
+        - "<#b8b8b8>Свисток призовёт этого маунта."
       favorite-locked-name: "<#969696>Любимый маунт недоступен"
       favorite-locked-lore:
         - "<#8c8c8c>Сначала получите этого маунта."
       favorite-available-name: "<#ffacd5>Выбрать любимым"
       favorite-available-lore:
-        - "<#8c8c8c>Использовать для Shift + F и свистка."
-      upgrade-name: "<#92bed8>Развитие и тюнинг"
-      upgrade-lore:
-        - "<#8c8c8c>Уровень: <#e6fff3><level>/<max-level>"
-        - "<#8c8c8c>Скорость: <#e6fff3><speed-percent>%"
-        - "<#8c8c8c>Подъём: <#e6fff3><step> блока"
-        - "<#8c8c8c>Размер: <#e6fff3><size>"
-      upgrade-locked-lore:
-        - "<#8c8c8c>Уровень: <#e6fff3><level>/<max-level>"
+        - "<#b8b8b8>Будет первым в коллекции."
+        - "<#b8b8b8>Его можно призвать свистком."
       summon-name: "<#92bed8>Призвать маунта"
       summon-lore:
         - "<#8c8c8c>Сессия: <#e6fff3><session>"
@@ -271,11 +242,10 @@ gui:
         - "<#8c8c8c>Освободите слот в инвентаре."
       whistle-available-name: "<#ffacd5>Получить свисток"
       whistle-available-lore:
-        - "<#8c8c8c>ПКМ свистком — призвать любимого маунта."
+        - "<#b8b8b8>Призывает любимого маунта."
     progression:
       tuning-title: "<#20252b><bold><mount></bold>"
       back-description: "<#8c8c8c>Вернуться к маунту."
-      tuning-back-description: "<#8c8c8c>Вернуться к уровням маунта."
       size-scale: "<#8c8c8c>Масштаб: <#e6fff3>×<scale>"
       size-special: "<#ff9f0f>Особый размер"
       size-special-source: "<#8c8c8c>Награда событий и особых активностей."
@@ -303,13 +273,6 @@ gui:
         - "<#8c8c8c>Размер: <#e6fff3><size>"
         - ""
         - "<#969696>Тюнинг бесплатный и сохраняется между серверами."
-      tuning-name: "<#92bed8>Настроить маунта"
-      tuning-lore:
-        - "<#8c8c8c>Скорость, подъём, размер и обзор всадника."
-        - ""
-        - "<#92bed8>ЛКМ — открыть настройки"
-      tuning-locked-lore:
-        - "<#c42323>Сначала получите маунта."
       max-level-name: "<#2bba43>Максимальный уровень"
       max-level-lore:
         - "<#8c8c8c>Все пределы характеристик открыты."
@@ -335,8 +298,7 @@ gui:
       speed-name: "<#92bed8>Скорость: <percentage>%"
       speed-selected-name: "<#2bba43>Скорость: <percentage>%"
       speed-lore:
-        - "<#8c8c8c>Фактически: <#e6fff3><actual-speed>"
-        - "<#8c8c8c>От максимума уровня: <#e6fff3><percentage>%"
+        - "<#b8b8b8>Скорость на этом уровне <#e6fff3><actual-speed>"
       step-name: "<#92bed8>Подъём: <step> блока"
       step-selected-name: "<#2bba43>Подъём: <step> блока"
       step-locked-name: "<#c42323>Подъём: <step> блока"
@@ -420,21 +382,21 @@ gui:
   back-command: m
 
 messages:
-  ground-controls: "<gray>WASD — движение, Space — прыжок, двойной Shift — спешиться"
-  native-flight-controls: "<gray>WASD — полёт по взгляду, Space — вверх, двойной Shift — спешиться"
-  player-flight-controls: "<gray>WASD — полёт, Space — вверх, Shift — вниз, двойной Shift — завершить"
-  camel-controls: "<gray>WASD — движение, удерживайте Space и отпустите — рывок, двойной Shift — спешиться"
-  horse-controls: "<gray>WASD — движение, удерживайте Space и отпустите — прыжок, двойной Shift — спешиться"
-  flight-controls: "<gray>WASD — движение, Space — вверх, Shift — вниз, двойной Shift — спешиться"
-  dismount-hint: "<yellow>Ещё раз Shift — спешиться"
-  passenger-boarded: "<green>Вы заняли пассажирское место. <gray>Shift — спешиться; управляет всадник."
+  ground-controls: "<gray>WASD — движение, <space> — прыжок, двойной <shift> — спешиться"
+  native-flight-controls: "<gray>WASD — полёт по взгляду, <space> — вверх, двойной <shift> — спешиться"
+  player-flight-controls: "<gray>WASD — полёт, <space> — вверх, <shift> — вниз, двойной <shift> — завершить"
+  camel-controls: "<gray>WASD — движение, удерживайте <space> и отпустите — рывок, двойной <shift> — спешиться"
+  horse-controls: "<gray>WASD — движение, удерживайте <space> и отпустите — прыжок, двойной <shift> — спешиться"
+  flight-controls: "<gray>WASD — движение, <space> — вверх, <shift> — вниз, двойной <shift> — спешиться"
+  dismount-hint: "<yellow>Ещё раз <shift> — спешиться"
+  passenger-boarded: "<green>Вы заняли пассажирское место. <gray><shift> — спешиться."
   passenger-preparing: "<yellow>Сиденья готовятся. Попробуйте через пару секунд."
   passenger-full: "<yellow>Все пассажирские места заняты."
   passenger-not-supported: "<red>У этого маунта нет пассажирских мест."
   passenger-already-riding: "<yellow>Сначала спешитесь с текущего транспорта."
   passenger-driver-required: "<yellow>Сначала дождитесь всадника маунта."
   passenger-board-failed: "<red>Не удалось сесть. Попробуйте ещё раз рядом с маунтом."
-  descending: "<aqua>Снижение… <gray>двойной Shift — спешиться"
+  descending: "<aqua>Снижение… <gray>двойной <shift> — спешиться"
   expired: "<gray>Время поездки закончилось."
   already-riding: "<red>Вы уже используете маунта."
   already-in-vehicle: "<red>Сначала покиньте текущее транспортное средство."
@@ -860,9 +822,9 @@ mounts:
           description:
             - "После спешивания оставляет Скорость II."
     motion:
-      acceleration-time: 0ms
+      acceleration-time: 250ms
       deceleration-time: 0ms
-      turn-time: 0ms
+      turn-time: 200ms
     levels:
       - {speed: 1.65, handling: 0.9, sprint: 1, price: 25000}
       - {speed: 2.7, handling: 1, sprint: 1.03, price: 60000}
@@ -1008,9 +970,9 @@ mounts:
           description:
             - "Защищает всадника от огня и лавы."
     motion:
-      acceleration-time: 0ms
+      acceleration-time: 250ms
       deceleration-time: 0ms
-      turn-time: 0ms
+      turn-time: 200ms
     levels:
       - {speed: 1.45, handling: 0.9, sprint: 1, price: 150000}
       - {speed: 2.35, handling: 1, sprint: 1.03, price: 300000}
@@ -1089,9 +1051,9 @@ mounts:
         name: "Лисий прыжок"
         multiplier: 1.35
     motion:
-      acceleration-time: 0ms
+      acceleration-time: 200ms
       deceleration-time: 0ms
-      turn-time: 0ms
+      turn-time: 150ms
     levels:
       - {speed: 1.45, handling: 0.9, sprint: 1, price: 60}
       - {speed: 2.35, handling: 1, sprint: 1.03, price: 90}
@@ -1174,9 +1136,9 @@ mounts:
       - "дорогой, грозный"
       - "и удивительно быстрый."
     motion:
-      acceleration-time: 0ms
+      acceleration-time: 300ms
       deceleration-time: 0ms
-      turn-time: 0ms
+      turn-time: 250ms
     levels:
       - {speed: 1.65, handling: 0.9, sprint: 1, price: 240}
       - {speed: 2.65, handling: 1, sprint: 1.03, price: 360}
@@ -1676,9 +1638,9 @@ mounts:
           description:
             - "Смягчает падение после полёта."
     motion:
-      acceleration-time: 0ms
+      acceleration-time: 200ms
       deceleration-time: 0ms
-      turn-time: 0ms
+      turn-time: 150ms
     levels:
       - {speed: 0.52, handling: 0.9, sprint: 1, price: 240}
       - {speed: 0.85, handling: 1, sprint: 1.03, price: 360}
@@ -2943,9 +2905,9 @@ mounts:
           description:
             - "Снижает получаемый всадником урон."
     motion:
-      acceleration-time: 0ms
+      acceleration-time: 300ms
       deceleration-time: 0ms
-      turn-time: 0ms
+      turn-time: 250ms
     levels:
       - {speed: 1.6, handling: 0.9, sprint: 1, price: 480}
       - {speed: 2.6, handling: 1, sprint: 1.03, price: 720}
@@ -3132,9 +3094,9 @@ mounts:
         damage: 2.5
         maximum-targets: 4
     motion:
-      acceleration-time: 0ms
+      acceleration-time: 300ms
       deceleration-time: 0ms
-      turn-time: 0ms
+      turn-time: 250ms
     levels:
       - {speed: 1.6, handling: 0.9, sprint: 1, price: 240}
       - {speed: 2.6, handling: 1, sprint: 1.03, price: 360}
@@ -3404,9 +3366,9 @@ mounts:
           description:
             - "Освещает тёмные леса и пещеры."
     motion:
-      acceleration-time: 0ms
+      acceleration-time: 300ms
       deceleration-time: 0ms
-      turn-time: 0ms
+      turn-time: 250ms
     levels:
       - {speed: 1.55, handling: 0.9, sprint: 1, price: 240}
       - {speed: 2.5, handling: 1, sprint: 1.03, price: 360}
@@ -3493,9 +3455,9 @@ mounts:
           description:
             - "Даёт всаднику Сопротивление II."
     motion:
-      acceleration-time: 0ms
+      acceleration-time: 300ms
       deceleration-time: 0ms
-      turn-time: 0ms
+      turn-time: 250ms
     levels:
       - {speed: 0.65, handling: 0.9, sprint: 1, price: 480}
       - {speed: 1.08, handling: 1, sprint: 1.03, price: 720}
@@ -3627,9 +3589,9 @@ mounts:
           description:
             - "Даёт всаднику Скорость I."
     motion:
-      acceleration-time: 0ms
+      acceleration-time: 250ms
       deceleration-time: 0ms
-      turn-time: 0ms
+      turn-time: 200ms
     levels:
       - {speed: 1.55, handling: 0.9, sprint: 1, price: 240}
       - {speed: 2.55, handling: 1, sprint: 1.03, price: 360}
@@ -3768,9 +3730,9 @@ mounts:
         damage: 3.0
         maximum-targets: 5
     motion:
-      acceleration-time: 0ms
+      acceleration-time: 300ms
       deceleration-time: 0ms
-      turn-time: 0ms
+      turn-time: 250ms
     levels:
       - {speed: 1.6, handling: 0.9, sprint: 1, price: 240}
       - {speed: 2.6, handling: 1, sprint: 1.03, price: 360}

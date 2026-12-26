@@ -17,6 +17,15 @@ enum class MountGuiItemRole(val configKey: String) {
     BACK("back"),
     PREVIOUS("previous"),
     NEXT("next"),
+    PREVIOUS_DISABLED("previous-disabled"),
+    NEXT_DISABLED("next-disabled"),
+    LEVELS("levels"),
+    SUMMON("summon"),
+    VIEW("view"),
+    VIEW_AUTO("view-auto"),
+    LOCKED_WALKING("locked-walking"),
+    LOCKED_FLYING("locked-flying"),
+    LOCKED_SWIMMING("locked-swimming"),
     CATEGORY_ALL("category-all"),
     CATEGORY_FLYING("category-flying"),
     CATEGORY_WALKING("category-walking"),
@@ -74,9 +83,9 @@ open class MountModuleConfig(private val config: Config) {
     open val swimmingSpeedScale: Double = config.double("movement.swimming-speed-scale", 0.45)
     open val motionTiming: MountMotionTiming by lazy {
         MountMotionTiming(
-            accelerationTime = config.duration("movement.acceleration-time", Duration.ZERO),
+            accelerationTime = config.duration("movement.acceleration-time", Duration.ofMillis(250)),
             decelerationTime = config.duration("movement.deceleration-time", Duration.ZERO),
-            turnTime = config.duration("movement.turn-time", Duration.ZERO),
+            turnTime = config.duration("movement.turn-time", Duration.ofMillis(200)),
         )
     }
     open val sprintMultiplier: Double = config.double("movement.sprint-multiplier", 1.15)
@@ -141,6 +150,7 @@ open class MountModuleConfig(private val config: Config) {
                     entityType = config.string("$root.entity", id).trim().uppercase(Locale.ROOT),
                     passengerSeats = config.integer("$root.passenger-seats", 0),
                     iconMaterial = config.string("$root.item", "PAPER").trim().uppercase(Locale.ROOT),
+                    iconModelData = config.intOrNull("$root.item-model-data"),
                     displayName = config.string("$root.name", id).trim(),
                     description = config.stringList("$root.description").map(String::trim).filter(String::isNotEmpty),
                     acquisition = config.string("$root.acquisition", "Магазин маунтов").trim(),

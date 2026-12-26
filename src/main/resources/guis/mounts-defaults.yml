@@ -1,5 +1,5 @@
-# ArcMounts layouts from ARC's shared operator menu catalog.
-# The host owns all other layouts and operator-defined templates.
+# ArcMounts owns the two illustrated layouts. Their slots match the resource pack.
+# Other screens can inherit operator overrides from ARC's shared guis/menus.yml.
 menus:
   layouts:
     mount-list:
@@ -7,22 +7,50 @@ menus:
       rows: 6
       elements:
         previous: { slot: 45, template: background }
-        filter: { slot: 49, template: background }
+        filter-all: { slot: 47, template: background }
+        filter-flying: { slot: 48, template: background }
+        filter-walking: { slot: 49, template: background }
+        filter-swimming: { slot: 50, template: background }
+        collection: { slot: 52, template: background }
         next: { slot: 53, template: background }
       regions:
         mounts: { slots: ['0-44'] }
 
     mount-detail:
       schema-version: 1
-      rows: 5
+      rows: 6
       elements:
+        favorite: { slot: 1, template: background }
+        whistle: { slot: 2, template: background }
         icon: { slot: 4, template: background }
-        favorite: { slot: 13, template: background }
-        upgrade: { slot: 20, template: background }
-        summon: { slot: 22, template: background }
-        settings: { slot: 24, template: background }
-        back: { slot: 36, template: background }
-        whistle: { slot: 42, template: background }
+        skins: { slot: 6, template: background }
+        glow: { slot: 7, template: background }
+        # Independent controls leave unused slots transparent, including gaps
+        # on either side of a centered size or ability.
+        speed-1: { slot: 11, template: background }
+        speed-2: { slot: 12, template: background }
+        speed-3: { slot: 13, template: background }
+        speed-4: { slot: 14, template: background }
+        speed-5: { slot: 15, template: background }
+        step-1: { slot: 20, template: background }
+        step-2: { slot: 21, template: background }
+        step-3: { slot: 22, template: background }
+        step-4: { slot: 23, template: background }
+        step-5: { slot: 24, template: background }
+        size-1: { slot: 29, template: background }
+        size-2: { slot: 30, template: background }
+        size-3: { slot: 31, template: background }
+        size-4: { slot: 32, template: background }
+        size-5: { slot: 33, template: background }
+        ability-1: { slot: 38, template: background }
+        ability-2: { slot: 39, template: background }
+        ability-3: { slot: 40, template: background }
+        ability-4: { slot: 41, template: background }
+        ability-5: { slot: 42, template: background }
+        back: { slot: 45, template: background }
+        upgrade: { slot: 47, template: background }
+        summon: { slot: 49, template: background }
+        rider-view: { slot: 51, template: background }
 
     mount-progression:
       schema-version: 1
@@ -33,28 +61,13 @@ menus:
       regions:
         levels: { slots: [11, 13, 15] }
 
-    mount-tuning:
-      schema-version: 1
-      rows: 6
-      elements:
-        skins: { slot: 2, template: background }
-        info: { slot: 4, template: background }
-        glow: { slot: 6, template: background }
-        back: { slot: 45, template: background }
-        rider-view: { slot: 49, template: background }
-      regions:
-        speeds: { slots: ['11-15'] }
-        steps: { slots: ['20-24'] }
-        sizes: { slots: ['29-33'] }
-        abilities: { slots: [38, 39, 40, 41, 42] }
-
     mount-skins:
       schema-version: 1
       rows: 6
       elements:
-        previous: { slot: 45, template: background }
-        back: { slot: 49, template: background }
-        next: { slot: 53, template: background }
+        previous: { slot: 48, template: background }
+        back: { slot: 45, template: background }
+        next: { slot: 50, template: background }
       regions:
         skins: { slots: ['0-44'] }
 
@@ -65,9 +78,6 @@ menus:
         cancel: { slot: 11, template: background }
         info: { slot: 13, template: background }
         accept: { slot: 15, template: background }
-    # The store keeps a custom transactional click controller, but its physical
-    # topology is owned by this validated catalog. The region order maps to
-    # logical StoreData slots and therefore may be rearranged freely.
 
   templates:
     background:

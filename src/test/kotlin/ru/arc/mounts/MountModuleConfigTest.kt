@@ -111,13 +111,31 @@ class MountModuleConfigTest : StringSpec({
     "catalog separates the solo player-flight companion from vehicle mounts" {
         val config = bundledConfig("controls")
         config.catalog().all.forEach { mount ->
-            mount.motion.resolve(config.motionTiming) shouldBe MountMotionTiming(Duration.ZERO, Duration.ZERO, Duration.ZERO)
             mount.control shouldBe if (mount.id == "skycruiser") MountControl.PLAYER_FLIGHT else MountControl.VEHICLE
         }
         val bee = config.catalog()["bee"]!!.copy(control = MountControl.PLAYER_FLIGHT)
         shouldThrow<IllegalArgumentException> { bee.copy(movement = MountMovement.WALKING) }
         shouldThrow<IllegalArgumentException> { config.catalog()["happy_ghast"]!!.copy(control = MountControl.PLAYER_FLIGHT) }
         shouldThrow<IllegalArgumentException> { bee.copy(passengerSeats = 1) }
+    }
+
+    "bundled vehicles accelerate and turn by species with instant braking and explicit zero opt out" {
+        val config = bundledConfig("timings")
+        val standard = MountMotionTiming(Duration.ofMillis(250), Duration.ZERO, Duration.ofMillis(200))
+        val agile = MountMotionTiming(Duration.ofMillis(200), Duration.ZERO, Duration.ofMillis(150))
+        val heavy = MountMotionTiming(Duration.ofMillis(300), Duration.ZERO, Duration.ofMillis(250))
+        config.motionTiming shouldBe standard
+        MountModuleConfig(TestConfig(emptyMap())).motionTiming shouldBe standard
+        config.catalog().all.filter { it.control == MountControl.VEHICLE }.forEach { mount ->
+            mount.motion.resolve(config.motionTiming) shouldBe when (mount.id) {
+                "fox", "breeze" -> agile
+                "ravager", "mega_warden", "hoglin", "creaking", "elder_guardian", "zoglin" -> heavy
+                else -> standard
+            }
+        }
+        val disabled = mapOf("acceleration-time" to "0ms", "deceleration-time" to "0ms", "turn-time" to "0ms")
+        MountModuleConfig(TestConfig(mapOf("movement" to disabled))).motionTiming shouldBe
+            MountMotionTiming(Duration.ZERO, Duration.ZERO, Duration.ZERO)
     }
 
     "Skycruiser uses solo player flight while Happy Ghast keeps native-flight constraints" {
@@ -474,7 +492,6 @@ class MountModuleConfigTest : StringSpec({
         config.compensateAirborneMining shouldBe true
         config.quickSummonSneakSwapHands shouldBe true
         config.quickSummonWhistle shouldBe true
-        config.motionTiming shouldBe MountMotionTiming(Duration.ZERO, Duration.ZERO, Duration.ZERO)
         config.tuning.speedPercentages shouldBe listOf(50, 65, 80, 90, 100)
         config.tuning.walkingStepHeightsHundredths shouldBe listOf(110, 150, 200, 300, 400)
         config.tuning.walkingMaxStepHeightByLevelHundredths shouldBe listOf(110, 200, 400)
@@ -540,8 +557,7 @@ class MountModuleConfigTest : StringSpec({
         config.guiStyle(MountGuiItemRole.BACKGROUND) shouldBe
             MountGuiItemStyle(Material.GRAY_STAINED_GLASS_PANE, 11000)
         config.quickSummonWhistle shouldBe true
-        config.guiText("common.footer-open", "") shouldBe
-            "<#8c8c8c>[<#92bed8>▶<#8c8c8c>] <#92bed8>ЛКМ<#e6fff3> — открыть"
+        config.guiText("common.footer-open", "") shouldBe "<lmb><#e6fff3> — открыть"
         config.catalog().all.map(MountDefinition::id).toSet() shouldBe
             bundledConfig("merge-forward-catalog").catalog().all.map(MountDefinition::id).toSet() + "operator_mount"
         checkNotNull(config.catalog()["ravager"]).behaviors shouldBe
@@ -569,8 +585,9 @@ class MountModuleConfigTest : StringSpec({
         config.progressionTitle shouldBe "<color:#20252b><bold>Развитие маунта</bold>"
         config.skinsTitle shouldBe "<color:#20252b><bold>Облики маунта</bold>"
         config.confirmTitle shouldBe "<color:#20252b><bold>Покупка маунта</bold>"
-        config.guiText("common.action-footer", "").contains("▶") shouldBe true
-        config.guiText("list.mount-acquirable-name", "") shouldBe "<color:#92bed8><mount>"
+        config.guiText("common.action-footer", "") shouldBe "<lmb><color:#e6fff3> — <action>"
+        config.guiText("list.owned-title", "") shouldBe "<color:#20252b><bold>Мои маунты</bold>"
+        config.guiText("list.catalog-title", "") shouldBe "<color:#20252b><bold>Каталог маунтов</bold>"
         config.guiText("detail.whistle-disabled-name", "") shouldBe "<color:#969696>Свисток недоступен"
         config.guiText("progression.mount-required", "") shouldBe "<color:#c42323>Сначала получите маунта"
     }

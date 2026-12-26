@@ -4,10 +4,12 @@ Native production replacement for `Denizen/scripts/activities/rideable_mobs.dsc`
 
 ## Player behavior
 
-- `/mount` opens a paginated collection of owned mounts with walking, flying
-  and swimming filters. Left click summons an owned mount; right click opens
-  its card with separate level and settings buttons. Locked mounts never appear
-  in the main collection, and a direct locked view returns to that collection.
+- `/mount` opens a compact collection with the favorite first. Players without
+  mounts start in the full catalog. The catalog toggle preserves the selected
+  movement filter. Locked entries show how to obtain the mount.
+  Left click summons an owned mount. Right click opens its card with tuning
+  controls, skins, level progression and a shortcut back to the filtered list.
+  Merchant purchases and transfers keep their dedicated NPC entry points.
 - Walking mounts use WASD, automatically step over one-block terrain and use
   Space to jump. Horses retain native ridden physics so gravity and terrain
   transitions remain correct; hold and release Space for their charged jump.
@@ -33,7 +35,7 @@ Native production replacement for `Denizen/scripts/activities/rideable_mobs.dsc`
   carrier size with `passengers.carrier-scale`.
 - Typed per-mount abilities are configured under `abilities`. The mountain
   goat, frog, horse and fox have authored jump strengths. Contextual permanent
-  upgrades are bought from the dedicated settings screen: night vision also fits the
+  upgrades are available on the mount card at a merchant. Night vision also fits the
   skeleton and Enderman, water breathing supports aquatic mounts, fire
   resistance protects Nether mounts, and dolphin grace accelerates the
   dolphin. Effects are refreshed while riding and expire naturally after
@@ -46,14 +48,13 @@ Native production replacement for `Denizen/scripts/activities/rideable_mobs.dsc`
   selected size remains a free setting, but `grant-only` sizes require a
   separate ownership node through administration, rewards, or their configured
   permanent purchase. Authored intermediate profiles may still use level gates.
-- Mount speed is controller-owned and ramps independently of vanilla entity
-  friction. `movement.acceleration-time`, `deceleration-time` and `turn-time`
-  set global response times; `0s` restores instant response. A mount may
-  override any of them under `mounts.<id>.motion`. Opposite input brakes close
-  to zero before the new direction accelerates, and horses keep native riding
-  while ARC ramps their movement-speed attribute.
-- All bundled ARC motion timings are zero. Native client flight acceleration and
-  network prediction remain part of Minecraft's flight controller.
+- Custom movement reaches 95% of the target speed in 250 ms by default.
+  Body rotation eases over 200 ms independently of steering. Releasing input
+  stops horizontal movement immediately. Species can override timings under
+  `mounts.<id>.motion`. Explicit ascent or descent takes priority over pitch.
+  Walking step height defaults to 1.10 blocks until the rider chooses a higher
+  unlocked setting. Native horse and camel steering and Skycruiser flight
+  remain under Minecraft control.
 - Appearance is deterministic. ARC fixes age, scale and variants, clears random
   entity equipment, then applies only the configured skin equipment. Zombie
   baby, iron guard and diamond warlord are separate unlockable skins.

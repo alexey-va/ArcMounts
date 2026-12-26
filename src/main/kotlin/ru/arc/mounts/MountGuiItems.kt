@@ -1,10 +1,14 @@
 package ru.arc.mounts
 
+import net.kyori.adventure.key.Key
 import net.kyori.adventure.text.Component
+import net.kyori.adventure.text.format.NamedTextColor
+import net.kyori.adventure.text.format.ShadowColor
 import org.bukkit.Material
 import org.bukkit.entity.Player
 import org.bukkit.inventory.ItemFlag
 import org.bukkit.inventory.ItemStack
+import ru.arc.menu.MenuId
 import ru.arc.util.TextUtils
 import java.time.Duration
 import kotlin.math.roundToInt
@@ -13,6 +17,56 @@ internal class MountGuiItems(
     private val configProvider: () -> MountModuleConfig,
     private val quickSummons: MountQuickSummonController,
 ) {
+    fun menuTitle(menuId: MenuId, title: String): Component {
+        val plain = mountText(title)
+        val panel = when (menuId.value) {
+            "mount-detail" -> '\uE137'
+            "mount-list" -> '\uE136'
+            else -> {
+                if (!menuId.value.startsWith("mount-list-")) return plain
+                val rows = menuId.value.substringAfterLast('-').toIntOrNull() ?: return plain
+                if (rows !in 2..6) return plain
+                '\uE130' + rows
+            }
+        }
+        // Move from x=8 to x=0, draw the 176px panel, then return to the title origin.
+        val cover = Component.text("\uE130$panel\uE131", NamedTextColor.WHITE)
+            .font(Key.key("arc:mounts")).shadowColor(ShadowColor.none())
+        val themed = Component.empty().append(cover).append(plain)
+        return Component.translatable("arc.ui.mounts.panel", "%s", plain, themed)
+    }
+
+    fun collectionSwitchItem(ownedOnly: Boolean, ownedCount: Int, total: Int): ItemStack {
+        val label = if (ownedOnly) copy("list.show-catalog", "<#ffcf70>Каталог маунтов")
+            else copy("list.show-owned", "<#ffcf70>Мои маунты")
+        val count = copy("list.owned-count", "<#b8b8b8>Получено <#e6fff3><owned> из <total>",
+            "owned" to ownedCount.toString(), "total" to total.toString())
+        return item(if (ownedOnly) Material.BOOK else Material.SADDLE, label, actionLore(listOf(count), "открыть"))
+    }
+
+    fun categoryItem(role: MountGuiItemRole, material: Material, title: String, count: Int, selected: Boolean): ItemStack {
+        val color = if (selected) "<#ffcf70>" else "<#92bed8>"
+        val name = "$color$title <#b8b8b8>· $count"
+        val lore = if (selected) listOf(copy("common.selected", "<#2bba43>Выбрано")) else listOf(actionFooter("выбрать"))
+        return styledItem(role, material, name, lore, glint = selected)
+    }
+
+    fun pageItem(previous: Boolean, page: Int, pages: Int): ItemStack {
+        val active = if (previous) page > 1 else page < pages
+        val label = if (previous) copy("list.previous-name", "<#92bed8>Предыдущая страница")
+            else copy("list.next-name", "<#92bed8>Следующая страница")
+        val count = copy("list.page", "<#8c8c8c>Страница: <#e6fff3><page>/<pages>",
+            "page" to page.toString(), "pages" to pages.toString())
+        if (!active) {
+            val role = if (previous) MountGuiItemRole.PREVIOUS_DISABLED else MountGuiItemRole.NEXT_DISABLED
+            return styledItem(role, Material.ARROW, count, emptyList())
+        }
+        val role = if (previous) MountGuiItemRole.PREVIOUS else MountGuiItemRole.NEXT
+        val action = if (previous) copy("list.previous-footer", "<lmb><#e6fff3> — назад")
+            else copy("list.next-footer", "<lmb><#e6fff3> — далее")
+        return styledItem(role, Material.ARROW, label, listOf(count, "", action))
+    }
+
     fun mountIcon(
         mount: MountDefinition,
         profile: MountProfile,
@@ -36,56 +90,36 @@ internal class MountGuiItems(
         val lore =
             if (!detailed) {
                 buildList {
-                    if (favorite) {
-                        add(
-                            copyLines(
-                                "detail.mount-state-lore",
-                                listOf("<#ffacd5>★ Любимый маунт"),
-                                *commonValues,
-                            ).firstOrNull() ?: "<#ffacd5>★ Любимый маунт",
-                        )
-                    }
-                    val path = if (profile.unlocked) "list.mount-owned-core" else "list.mount-locked-core"
-                    val fallback =
-                        when {
-                            profile.unlocked ->
-                                listOf(
-                                    "<#2bba43>✔ Получен",
-                                    "<rarity>",
-                                    "",
-                                    "<#8c8c8c>Тип: <type-value>",
-                                    "<#8c8c8c>Уровень: <#e6fff3><level>/<max-level>",
-                                    "<#8c8c8c>Облик: <#e6fff3><skin>",
-                                )
-                            else ->
-                                listOf(
-                                    "<#c42323>✘ Не получен",
-                                    "<rarity>",
-                                    "",
-                                    "<#8c8c8c>Получение: <#e6fff3><acquisition>",
-                                )
-                        }
-                    addAll(copyLines(path, fallback, *commonValues))
-                    if (!profile.unlocked) {
-                        mount.price(1)?.let { basePrice ->
-                            add(priceLine("Цена первого уровня", basePrice.toExactMinor(), mount.currency))
-                        }
-                    }
-                    addAll(mountFeatureLore(mount))
-                    when {
-                        profile.unlocked -> {
-                            add("")
-                            when (purpose) {
-                                MountListPurpose.SHOP -> add("<#92bed8>ЛКМ<#e6fff3> — карточка полученного маунта")
-                                MountListPurpose.UPGRADES -> {
-                                    add(copy("list.mount-upgrades-level-footer", "<#92bed8>ЛКМ<#e6fff3> — повышение уровня"))
-                                    add(copy("list.mount-upgrades-ability-footer", "<#ff9f0f>ПКМ<#e6fff3> — покупка улучшений"))
-                                }
-                                MountListPurpose.TRADE -> add("<#8c8c8c>[<#ff9f0f>▶<#8c8c8c>] <#ff9f0f>ЛКМ<#e6fff3> — передать <#8c8c8c>· <#92bed8>ПКМ<#e6fff3> — открыть")
-                                else -> add(copy("list.mount-owned-footer", "<#8c8c8c>[<#92bed8>▶<#8c8c8c>] <#92bed8>ЛКМ<#e6fff3> — призвать <#8c8c8c>· <#92bed8>ПКМ<#e6fff3> — открыть"))
+                    if (profile.unlocked) {
+                        addAll(copyLines("list.mount-owned-core",
+                            listOf("<type-value> <#8c8c8c>· <#e6fff3>Уровень <level>/<max-level>"), *commonValues))
+                        mountFeature(mount)?.let { add(it) }
+                        add("")
+                        when (purpose) {
+                            MountListPurpose.COLLECTION -> {
+                                add(actionFooter("призвать"))
+                                add(copy("list.configure-footer", "<rmb><#e6fff3> — настроить"))
+                            }
+                            MountListPurpose.SHOP -> add(actionFooter("открыть"))
+                            MountListPurpose.UPGRADES -> {
+                                add(copy("list.mount-upgrades-level-footer", "<lmb><#e6fff3> — повысить уровень"))
+                                add(copy("list.configure-footer", "<rmb><#e6fff3> — настроить"))
+                            }
+                            MountListPurpose.TRADE -> {
+                                add(copy("list.trade-footer", "<lmb><#e6fff3> — передать"))
+                                add(copy("list.configure-footer", "<rmb><#e6fff3> — настроить"))
                             }
                         }
-                        else -> Unit
+                    } else {
+                        addAll(copyLines("list.mount-locked-core",
+                            listOf("<type-value> <#8c8c8c>· <rarity>", "<#e6fff3><acquisition>"), *commonValues))
+                        mount.price(1)?.let { basePrice ->
+                            add(priceLine("Цена первого уровня", basePrice.toExactMinor(), mount.currency))
+                            if (purpose == MountListPurpose.SHOP) {
+                                add("")
+                                add(copy("list.view-levels-footer", "<lmb><#e6fff3> — посмотреть уровни"))
+                            }
+                        }
                     }
                 }
             } else {
@@ -216,7 +250,7 @@ internal class MountGuiItems(
                             add(
                                 copy(
                                     "detail.passenger-feature-action",
-                                    "<#8c8c8c><#92bed8>ПКМ по маунту<#e6fff3> — сесть пассажиром",
+                                    "<rmb><#e6fff3> по маунту — сесть пассажиром",
                                 ),
                             )
                         }
@@ -229,15 +263,22 @@ internal class MountGuiItems(
                     }
                 }
             }
+        if (!profile.unlocked) {
+            val locked = when (mount.movement) {
+                MountMovement.WALKING -> MountGuiItemRole.LOCKED_WALKING
+                MountMovement.FLYING -> MountGuiItemRole.LOCKED_FLYING
+                MountMovement.SWIMMING -> MountGuiItemRole.LOCKED_SWIMMING
+            }
+            return styledItem(locked, Material.RED_DYE,
+                copy("list.mount-locked-name", "<#ff9d87><mount>", "mount" to escape(mount.displayName)), lore)
+        }
+        val name = copy("list.mount-owned-name", "<#ffacd5><mount>", "mount" to escape(mount.displayName))
         return item(
-            if (profile.unlocked) Material.matchMaterial(mount.iconMaterial) ?: Material.PAPER else Material.RED_DYE,
-            copy(
-                if (profile.unlocked) "list.mount-owned-name" else "list.mount-locked-name",
-                if (profile.unlocked) "<#ffacd5><mount>" else "<#c42323><mount>",
-                "mount" to escape(mount.displayName),
-            ),
+            Material.matchMaterial(mount.iconMaterial) ?: Material.PAPER,
+            if (favorite && !detailed) "<#ffcf70>★ $name" else name,
             lore,
-            glint = profile.unlocked,
+            glint = favorite && !detailed,
+            customModelData = mount.iconModelData,
         )
     }
 
@@ -260,7 +301,7 @@ internal class MountGuiItems(
                         listOf(
                             "<#2bba43>Выбран для быстрого призыва.",
                             "",
-                            "<#8c8c8c>Shift + F или свисток — призвать.",
+                            "<#b8b8b8>Свисток призовёт этого маунта.",
                         ),
                     ),
                     glint = true,
@@ -273,7 +314,8 @@ internal class MountGuiItems(
                     actionLore(
                         copyLines(
                             "detail.favorite-available-lore",
-                            listOf("<#8c8c8c>Использовать для Shift + F и свистка."),
+                            listOf("<#b8b8b8>Будет первым в коллекции.",
+                                "<#b8b8b8>Его можно призвать свистком."),
                         ),
                         "выбрать",
                     ),
@@ -323,7 +365,7 @@ internal class MountGuiItems(
                     actionLore(
                         copyLines(
                             "detail.whistle-available-lore",
-                            listOf("<#8c8c8c>ПКМ свистком — призвать любимого маунта."),
+                            listOf("<#b8b8b8>Призывает любимого маунта."),
                         ),
                         "получить",
                     ),
@@ -331,160 +373,24 @@ internal class MountGuiItems(
         }
     }
 
-    fun upgradeItem(mount: MountDefinition, profile: MountProfile, merchantAvailable: Boolean = true): ItemStack {
-        val values = arrayOf("level" to profile.level.toString(), "max-level" to mount.maxLevel.toString())
-        val content =
-            if (!profile.unlocked) {
-                buildList {
-                    addAll(
-                        copyLines(
-                            "detail.upgrade-locked-lore",
-                            listOf("<#8c8c8c>Уровень: <#e6fff3><level>/<max-level>"),
-                            *values,
-                        ),
-                    )
-                    mount.price(1)?.let { basePrice ->
-                        add(priceLine("Цена первого уровня", basePrice.toExactMinor(), mount.currency))
-                    }
-                }
-            } else {
-                copyLines(
-                    "settings.levels-lore",
-                    listOf(
-                        "<#b8b8b8>Уровень: <#e6fff3><level>/<max-level>",
-                        "",
-                        if (profile.level >= mount.maxLevel) "<#2bba43>Все уровни открыты."
-                        else "<#b8b8b8>Новые уровни повышают предел характеристик.",
-                    ),
-                    *values,
-                )
-            }
-        val purchasable = mount.price(1) != null
-        val lore =
-            if (profile.unlocked) {
-                actionLore(content, "открыть")
-            } else if (purchasable && merchantAvailable) {
-                actionLore(content, "купить")
-            } else {
-                content + if (purchasable) listOf(configProvider().guiText("common.purchases-at-spawn", "<#ff9f0f>Покупка: Гектор или Эмма во дворе маунтов на спавне.")) else emptyList()
-            }
-        return item(
-            Material.EXPERIENCE_BOTTLE,
-            copy(
-                if (profile.unlocked || !purchasable) "settings.levels-name" else if (merchantAvailable) "detail.upgrade-buy-name" else "settings.levels-name",
-                if (profile.unlocked || !purchasable) "<#92bed8>Уровни" else if (merchantAvailable) "<#ff9f0f>Купить первый уровень" else "<#92bed8>Уровни",
+    fun levelsItem(mount: MountDefinition, profile: MountProfile): ItemStack {
+        val content = copyLines(
+            "settings.levels-lore",
+            listOf(
+                "<#b8b8b8>Уровень: <#e6fff3><level>/<max-level>",
+                "",
+                if (profile.level >= mount.maxLevel) "<#2bba43>Все уровни открыты."
+                else "<#b8b8b8>Новые уровни повышают предел характеристик.",
             ),
-            lore,
-            glint = profile.level >= mount.maxLevel,
+            "level" to profile.level.toString(),
+            "max-level" to mount.maxLevel.toString(),
         )
-    }
-
-    fun levelUpgradeItem(mount: MountDefinition, profile: MountProfile): ItemStack {
-        val next = profile.level + 1
-        return when {
-            profile.level >= mount.maxLevel ->
-                item(
-                    Material.NETHER_STAR,
-                    copy("progression.max-level-name", "<#2bba43>Максимальный уровень"),
-                    copyLines("progression.max-level-lore", listOf("<#8c8c8c>Все пределы характеристик открыты.")),
-                    glint = true,
-                )
-            mount.price(next) == null ->
-                item(
-                    Material.BARRIER,
-                    copy("progression.special-name", "<#969696>Особое развитие"),
-                    copyLines(
-                        "progression.special-lore",
-                        listOf("<#8c8c8c><acquisition>"),
-                        "acquisition" to escape(mount.acquisition),
-                    ),
-                )
-            else -> {
-                val level = mount.level(next)
-                val tuning = configProvider().tuning
-                val previousSpeed = if (profile.level > 0) mount.speed(profile.level) else null
-                val delta = previousSpeed?.let { (((level.speed / it) - 1.0) * 100.0).roundToInt() }
-                val purchasable = configProvider().purchasesEnabled
-                item(
-                    if (next == mount.maxLevel) Material.NETHER_STAR else Material.EMERALD,
-                    copy(
-                        if (profile.unlocked) "progression.level-name" else "progression.unlock-name",
-                        if (profile.unlocked) "<#92bed8>Уровень <level>" else "<#92bed8>Получить маунта",
-                        "level" to next.toString(),
-                    ),
-                    buildList {
-                        if (previousSpeed != null) {
-                            add(
-                                copy(
-                                    "progression.level-speed-upgrade",
-                                    "<#8c8c8c>Скорость: <#e6fff3><speed-before> <#8c8c8c>→ <#2bba43><speed-after>",
-                                    "speed-before" to formatSpeed(previousSpeed),
-                                    "speed-after" to formatSpeed(level.speed),
-                                ),
-                            )
-                        } else {
-                            add(
-                                copy(
-                                    "progression.level-speed-initial",
-                                    "<#8c8c8c>Скорость: <#e6fff3><speed>",
-                                    "speed" to formatSpeed(level.speed),
-                                ),
-                            )
-                        }
-                        if (delta != null) {
-                            add(copy("progression.level-increase", "<#8c8c8c>Прирост: <#2bba43>+<increase>%", "increase" to delta.toString()))
-                        }
-                        add(
-                            copy(
-                                "progression.level-handling",
-                                "<#8c8c8c>Управляемость: <#e6fff3>×<handling>",
-                                "handling" to formatMultiplier(level.handlingMultiplier),
-                            ),
-                        )
-                        if (level.sprintMultiplier > 1.0) {
-                            add(
-                                copy(
-                                    "progression.level-sprint",
-                                    "<#8c8c8c>Форсаж: <#e6fff3>×<sprint>",
-                                    "sprint" to formatMultiplier(level.sprintMultiplier),
-                                ),
-                            )
-                        }
-                        if (mount.movement == MountMovement.WALKING) {
-                            val previousHeight = if (profile.level > 0) tuning.maximumStepHeightHundredths(profile.level) else null
-                            val nextHeight = tuning.maximumStepHeightHundredths(next)
-                            if (previousHeight == null) {
-                                add(
-                                    copy(
-                                        "progression.level-step-initial",
-                                        "<#8c8c8c>Макс. подъём: <#e6fff3><step> блока",
-                                        "step" to formatHeight(nextHeight / 100.0),
-                                    ),
-                                )
-                            } else if (previousHeight != nextHeight) {
-                                add(
-                                    copy(
-                                        "progression.level-step-upgrade",
-                                        "<#8c8c8c>Макс. подъём: <#e6fff3><step-before> <#8c8c8c>→ <#2bba43><step-after> блока",
-                                        "step-before" to formatHeight(previousHeight / 100.0),
-                                        "step-after" to formatHeight(nextHeight / 100.0),
-                                    ),
-                                )
-                            }
-                        }
-                        add("")
-                        add(priceLine("Цена", checkNotNull(level.price).toExactMinor(), mount.currency))
-                        if (purchasable) {
-                            add("")
-                            add(actionFooter("открыть покупку"))
-                        } else {
-                            add(configProvider().guiText("common.purchases-at-spawn", "<#ff9f0f>Покупка: Гектор или Эмма во дворе маунтов на спавне."))
-                        }
-                    },
-                    glint = next == mount.maxLevel,
-                )
-            }
-        }
+        return styledItem(
+            MountGuiItemRole.LEVELS,
+            Material.EXPERIENCE_BOTTLE,
+            copy("settings.levels-name", "<#92bed8>Уровни"),
+            actionLore(content, "открыть"),
+        )
     }
 
     fun levelCardItem(mount: MountDefinition, profile: MountProfile, levelNumber: Int, merchantAvailable: Boolean = true): ItemStack {
@@ -503,7 +409,14 @@ internal class MountGuiItems(
         }
         val lore = buildList {
             add(copy("progression.level-speed", "<#8c8c8c>Скорость: <#e6fff3><speed>", "speed" to formatSpeed(level.speed)))
-            add(copy("progression.level-handling", "<#8c8c8c>Управляемость: <#e6fff3>×<handling>", "handling" to formatMultiplier(level.handlingMultiplier)))
+            if (mount.control == MountControl.VEHICLE) {
+                val timing = mount.motion.resolve(configProvider().motionTiming)
+                val nativeSteering = mount.movement == MountMovement.WALKING && mount.entityType in NATIVE_STEERING
+                if (!timing.accelerationTime.isZero || !timing.decelerationTime.isZero || (!nativeSteering && !timing.turnTime.isZero)) {
+                    add(copy("progression.level-handling", "<#8c8c8c>Управляемость: <#e6fff3>×<handling>",
+                        "handling" to formatMultiplier(level.handlingMultiplier)))
+                }
+            }
             if (level.sprintMultiplier > 1.0) {
                 add(copy("progression.level-sprint", "<#8c8c8c>Форсаж: <#e6fff3>×<sprint>", "sprint" to formatMultiplier(level.sprintMultiplier)))
             }
@@ -539,73 +452,6 @@ internal class MountGuiItems(
             glint = available,
         )
     }
-
-    fun tuningButtonItem(profile: MountProfile): ItemStack =
-        item(
-            Material.COMPARATOR,
-            copy("settings.name", "<#92bed8>Настройки"),
-            if (profile.unlocked) {
-                copyLines(
-                    "settings.lore",
-                    listOf(
-                        "<#b8b8b8>Скорость, подъём, размер и обзор.",
-                        "<#b8b8b8>Свечение, облики и способности.",
-                        "",
-                        "<#92bed8>ЛКМ — открыть настройки",
-                    ),
-                )
-            } else {
-                copyLines(
-                    "settings.locked-lore",
-                    listOf("<#c42323>Сначала получите маунта."),
-                )
-            },
-            glint = profile.unlocked,
-        )
-
-    fun progressionInfoItem(
-        mount: MountDefinition,
-        profile: MountProfile,
-        tuning: MountTuningDefinition,
-    ): ItemStack =
-        item(
-            Material.RECOVERY_COMPASS,
-            copy("settings.info-name", "<#92bed8>Профиль движения"),
-            if (!profile.unlocked) {
-                copyLines(
-                    "settings.info-locked-lore",
-                    listOf(
-                        "<#8c8c8c>Уровень открывает максимум характеристик.",
-                        "<#8c8c8c>Вы сами выбираете значение внутри предела.",
-                        "",
-                        "<#c42323>Сначала получите маунта ниже.",
-                    ),
-                )
-            } else {
-                val levelSpeed = mount.speed(profile.level)
-                copyLines(
-                    "settings.info-lore",
-                    listOf(
-                        "<#8c8c8c>Уровень открывает максимум характеристик.",
-                        "<#8c8c8c>Вы сами выбираете значение внутри предела.",
-                        "",
-                        "<#8c8c8c>Скорость: <#e6fff3><current-speed> <#8c8c8c>/ <maximum-speed>",
-                        "<#8c8c8c>Подъём: <#e6fff3><step> <#8c8c8c>/ <maximum-step> блока",
-                        "<#8c8c8c>Размер: <#e6fff3><size>",
-                        "",
-                        "<#b8b8b8>Выбор доступных настроек бесплатный.",
-                    ),
-                    "current-speed" to formatSpeed(tuning.speed(levelSpeed, profile.selectedSpeedPercentage)),
-                    "maximum-speed" to formatSpeed(levelSpeed),
-                    "step" to formatHeight(tuning.stepHeight(profile.level, profile.selectedStepHeightHundredths)),
-                    "maximum-step" to formatHeight(tuning.maximumStepHeightHundredths(profile.level) / 100.0),
-                    "size" to escape(mount.effectiveSizeOption(profile.selectedSizeId, profile.level, profile.ownedSizeIds)?.displayName?.lowercase().orEmpty()),
-                ).filterIndexed { index, _ ->
-                    (index != 4 || mount.movement == MountMovement.WALKING) &&
-                        (index != 5 || mount.sizeOptions.isNotEmpty())
-                }
-            },
-        )
 
     fun progressionLevelsInfoItem(mount: MountDefinition, profile: MountProfile): ItemStack =
         item(
@@ -811,7 +657,8 @@ internal class MountGuiItems(
 
     fun riderViewTuningItem(mount: MountDefinition, profile: MountProfile): ItemStack {
         val enabled = mount.effectiveRiderViewAutoHide(profile)
-        return item(
+        return styledItem(
+            if (enabled) MountGuiItemRole.VIEW_AUTO else MountGuiItemRole.VIEW,
             if (!profile.unlocked) Material.GRAY_DYE else if (enabled) Material.ENDER_EYE else Material.GLASS,
             copy(
                 if (enabled) "progression.rider-view-auto-name" else "progression.rider-view-visible-name",
@@ -835,13 +682,13 @@ internal class MountGuiItems(
                     add(actionFooter(if (enabled) "оставлять видимым" else "скрывать автоматически"))
                 }
             },
-            glint = profile.unlocked && enabled,
         )
     }
 
     fun summonItem(profile: MountProfile, duration: Duration): ItemStack =
         if (profile.unlocked) {
-            item(
+            styledItem(
+                MountGuiItemRole.SUMMON,
                 Material.SADDLE,
                 copy("detail.summon-name", "<#92bed8>Призвать маунта"),
                 actionLore(
@@ -1093,7 +940,7 @@ internal class MountGuiItems(
         }
 
 
-    private fun styledItem(
+    fun styledItem(
         role: MountGuiItemRole,
         fallbackMaterial: Material,
         display: String,
@@ -1105,7 +952,7 @@ internal class MountGuiItems(
         return item(style.material ?: fallbackMaterial, display, lore, glint, style.customModelData, hideTooltip)
     }
 
-    private fun item(
+    fun item(
         material: Material,
         display: String,
         lore: List<String>,
@@ -1116,7 +963,8 @@ internal class MountGuiItems(
         ItemStack(material).also { stack ->
             stack.editMeta { meta ->
                 meta.displayName(component(display))
-                meta.lore(lore.map(::component))
+                val lines = lore.map(::component)
+                meta.lore(if (lore.firstOrNull().isNullOrEmpty()) lines else listOf(Component.empty()) + lines)
                 meta.addItemFlags(ItemFlag.HIDE_ATTRIBUTES, ItemFlag.HIDE_ENCHANTS, ItemFlag.HIDE_ADDITIONAL_TOOLTIP)
                 meta.setEnchantmentGlintOverride(glint)
                 meta.setHideTooltip(hideTooltip)
@@ -1124,7 +972,7 @@ internal class MountGuiItems(
                 customModelData?.let(meta::setCustomModelData)
             }
         }
-    private fun component(text: String): Component = TextUtils.mm(text, true)
+    private fun component(text: String): Component = mountText(text)
     private fun escape(value: String): String = value.replace("<", "\\<").replace(">", "\\>")
     private fun copy(path: String, fallback: String, vararg values: Pair<String, String>): String =
         fill(configProvider().guiText(path, fallback), *values)
@@ -1154,7 +1002,7 @@ internal class MountGuiItems(
         } else {
             mount.skin(skinId)?.displayName ?: copy("skins.classic-name", "Классический")
         }
-    private fun actionFooter(action: String, accent: String = "<#92bed8>"): String {
+    fun actionFooter(action: String, accent: String = "<#92bed8>"): String {
         val composedPath =
             when (action) {
                 "вернуться" -> "common.footer-back"
@@ -1173,11 +1021,11 @@ internal class MountGuiItems(
             configProvider().guiText(path, "").takeIf(String::isNotEmpty)?.let { return it }
         }
         val path = if (accent == "<#ff9f0f>") "common.action-footer-warning" else "common.action-footer"
-        val fallback = "<#8c8c8c>[${accent}▶<#8c8c8c>] ${accent}ЛКМ<#e6fff3> — <action>"
+        val fallback = "<lmb><#e6fff3> — <action>"
         return configProvider().guiText(path, fallback).replace("<action>", action)
     }
 
-    private fun actionLore(
+    fun actionLore(
         content: List<String>,
         action: String,
         accent: String = "<#92bed8>",
@@ -1234,49 +1082,14 @@ internal class MountGuiItems(
 
     private fun formatSpeed(value: Double): String = "%.2f".format(java.util.Locale.ROOT, value).trimEnd('0').trimEnd('.')
 
-    private fun mountFeatureLore(mount: MountDefinition): List<String> {
-        val features =
-            buildList<Pair<String, List<String>>> {
-                mount.abilities.highJump?.let { add(it.displayName to highJumpDescription(it)) }
-                mount.abilities.passives.forEach { add(it.displayName to passiveDescription(it)) }
-                mount.behaviors.forEach { add(it.displayName to it.description) }
-                if (mount.passengerSeats > 0) {
-                    add(
-                        copy(
-                            "list.passenger-feature-name",
-                            "Пассажирские места: <passengers>",
-                            "passengers" to mount.passengerSeats.toString(),
-                        ) to
-                            listOf(
-                                copy(
-                                    "list.passenger-feature-description",
-                                    "Дополнительных мест: <passengers>",
-                                    "passengers" to mount.passengerSeats.toString(),
-                                ),
-                            ),
-                    )
-                }
-            }
-        if (features.isEmpty()) return emptyList()
-        return buildList {
-            add("")
-            add(copy("list.features-title", "<#92bed8>Особенности"))
-            features.forEach { (name, descriptions) ->
-                add(copy("list.feature-name", "<#ffacd5>• <feature>", "feature" to escape(name)))
-                descriptions.forEach { description ->
-                    add(
-                        copy(
-                            "list.feature-description",
-                            "<#8c8c8c>  <feature-description>",
-                            "feature-description" to escape(description),
-                        ),
-                    )
-                }
-            }
-            if (mount.passengerSeats > 0) {
-                add(copy("list.passenger-feature-action", "<#8c8c8c>  <#92bed8>ПКМ по маунту<#e6fff3> — сесть пассажиром"))
-            }
+    private fun mountFeature(mount: MountDefinition): String? {
+        val name = if (mount.passengerSeats > 0) {
+            copy("list.passenger-feature-name", "Пассажирские места: <passengers>", "passengers" to mount.passengerSeats.toString())
+        } else {
+            mount.abilities.highJump?.displayName ?: mount.abilities.passives.firstOrNull()?.displayName
+                ?: mount.behaviors.firstOrNull()?.displayName ?: return null
         }
+        return copy("list.feature-name", "<#ffacd5><feature>", "feature" to escape(name))
     }
 
     private fun highJumpDescription(ability: MountHighJumpAbility): List<String> =
@@ -1315,6 +1128,7 @@ internal class MountGuiItems(
     }
 
     private companion object {
+        val NATIVE_STEERING = setOf("HORSE", "CAMEL", "CAMEL_HUSK")
         val SPEED_TUNING_MATERIALS =
             listOf(
                 Material.LEATHER_BOOTS,

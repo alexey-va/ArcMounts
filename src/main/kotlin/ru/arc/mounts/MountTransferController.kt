@@ -66,10 +66,8 @@ class MountTransferController(
     private val delivering = mutableSetOf<UUID>()
     internal val deliveryCount: Int get() = delivering.size
     private val flow = MountTransferFlow(store, ownership, ledger, { scope.runSync(it) }, otherBusy)
-    val detailSlot get() = config.detailSlot
 
     fun start() {
-        require(detailSlot in 0..44 && detailSlot !in setOf(4, 13, 20, 22, 24, 29, 30, 31, 32, 33, 36, 40, 42))
         plugin.server.pluginManager.registerEvents(this, plugin)
         val token = scope.token()
         val pending = store.records().iterator()
@@ -90,17 +88,6 @@ class MountTransferController(
     fun isBusy(playerId: UUID): Boolean = flow.isBusy(playerId) || playerId in delivering
 
     internal fun isBusyWithoutOther(playerId: UUID): Boolean = flow.isBusyWithoutOther(playerId) || playerId in delivering
-
-    fun button(unlocked: Boolean): ItemStack = item(
-        if (unlocked) Material.NAME_TAG else Material.GRAY_DYE,
-        text("pack-name", "<#92bed8>Передать или продать маунта"),
-        if (unlocked) lines("pack-lore", listOf(
-            "<#e6fff3>Упаковать маунта вместе с улучшениями",
-            "<#e6fff3>в передаваемое свидетельство.", "",
-            "<#8c8c8c>После упаковки он покинет коллекцию.", "",
-            "<#8c8c8c>[<#92bed8>▶<#8c8c8c>] <#92bed8>ЛКМ<#e6fff3> — открыть упаковку",
-        )) else lines("locked-lore", listOf("<#969696>Сначала получите маунта.")),
-    )
 
     fun confirm(player: Player, mountId: String, back: (() -> Unit)? = null) {
         if (!access(player)) return
@@ -138,9 +125,9 @@ class MountTransferController(
             "<#969696>Активация доступна на спавне.",
         ))))
         inventory.setItem(11, item(Material.RED_CONCRETE, text("cancel-name", "<#c42323>Назад"),
-            listOf(text("cancel-action", "<#92bed8>ЛКМ — вернуться к маунту"))))
+            listOf(text("cancel-action", "<lmb><#e6fff3> — вернуться"))))
         inventory.setItem(15, item(Material.ORANGE_CONCRETE, text("accept-name", "<#ff9f0f>Упаковать маунта"),
-            listOf(text("accept-action", "<#92bed8>ЛКМ — получить свидетельство"))))
+            listOf(text("accept-action", "<lmb><#e6fff3> — получить свидетельство"))))
         player.openInventory(inventory)
     }
 
@@ -268,7 +255,7 @@ class MountTransferController(
             "<#969696>Все упакованные улучшения сохранены.", "",
             "<#e6fff3>Можно передать или продать через /ah.",
             "<#969696>Получатель не должен владеть этим маунтом.", "",
-            "<#8c8c8c>[<#92bed8>▶<#8c8c8c>] <#92bed8>ПКМ<#e6fff3> — получить на спавне",
+            "<rmb><#e6fff3> — получить на спавне",
         )).flatMap { if (it == "<upgrades>") extras else listOf(it) }
             .map { it.replace("<mount>", mount.displayName).replace("<level>", level.toString()) }
         val certificate = item(Material.PRISMARINE_SHARD, text("certificate-name", "<#ffacd5>Свидетельство маунта"), lore)
@@ -329,7 +316,7 @@ class MountTransferController(
     private fun item(material: Material, name: String, lore: List<String>) = ItemStack(material).apply {
         editMeta { meta ->
             meta.displayName(TextUtils.mm("<italic:false>$name"))
-            meta.lore(lore.map { TextUtils.mm("<italic:false>$it") })
+            meta.lore(lore.map(::mountText))
         }
     }
 

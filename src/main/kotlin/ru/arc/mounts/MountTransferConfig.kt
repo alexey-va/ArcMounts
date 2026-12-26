@@ -8,7 +8,6 @@ import java.nio.file.Path
 
 class MountTransferConfig(private val config: Config) {
     val enabled get() = config.bool("enabled", false)
-    val detailSlot get() = config.integer("gui.detail-slot", 38)
     fun text(key: String, fallback: String) = config.string("text.$key", fallback)
     fun lines(key: String, fallback: List<String>) = config.stringList("text.$key").ifEmpty { fallback }
     fun sql() = SqlConnectionConfig(

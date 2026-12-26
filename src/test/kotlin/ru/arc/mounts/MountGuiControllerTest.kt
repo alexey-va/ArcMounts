@@ -3,10 +3,11 @@ package ru.arc.mounts
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.collections.shouldContainExactly
-import io.kotest.matchers.ints.shouldBeGreaterThanOrEqual
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import net.kyori.adventure.text.Component
+import net.kyori.adventure.text.TranslatableComponent
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer
 import org.bukkit.Material
 import org.bukkit.entity.Player
@@ -42,12 +43,12 @@ class MountGuiControllerTest : TestBase() {
             controller.openList(player)
             controller.onClick(clickEvent(player.openInventory, 53))
             controller.onClick(clickEvent(player.openInventory, 0, ClickType.RIGHT))
-            controller.onClick(clickEvent(player.openInventory, 24))
+            controller.onClick(clickEvent(player.openInventory, 6))
             player.openInventory.topInventory.size shouldBe 54
             server.scheduler.performOneTick()
             player.closeInventory(InventoryCloseEvent.Reason.PLAYER)
             server.scheduler.performOneTick()
-            plainName(player.openInventory.topInventory.getItem(24)) shouldBe "Настройки"
+            plainName(player.openInventory.topInventory.getItem(47)) shouldBe "Уровни"
             server.scheduler.performOneTick()
             player.closeInventory(InventoryCloseEvent.Reason.PLAYER)
             server.scheduler.performOneTick()
@@ -64,9 +65,7 @@ class MountGuiControllerTest : TestBase() {
             every { profile(any(), mount) } returns MountProfile(0, false, false)
             every { favoriteMountId(any()) } returns null
         }
-        val transfer = mockk<MountTransferController>(relaxed = true) {
-            every { detailSlot } returns 38
-        }
+        val transfer = mockk<MountTransferController>(relaxed = true)
         val controller = mountGuiController(
             configProvider = { interactionConfig(MountTuningDefinition(listOf(50, 100), listOf(110, 200, 400), listOf(110, 200, 400))) },
             catalogProvider = { MountCatalog(listOf(mount)) },
@@ -106,6 +105,7 @@ class MountGuiControllerTest : TestBase() {
             every { purchasesEnabled } returns true
             every { quickSummonSneakSwapHands } returns true
             every { quickSummonWhistle } returns true
+            every { motionTiming } returns MountMotionTiming(Duration.ofMillis(250), Duration.ZERO, Duration.ofMillis(200))
             every { tuning } returns
                 MountTuningDefinition(
                     speedPercentages = listOf(50, 65, 80, 90, 100),
@@ -131,20 +131,20 @@ class MountGuiControllerTest : TestBase() {
         controller.start()
         try {
             controller.openDetail(player, mount.id)
-            plainName(player.openInventory.topInventory.getItem(36)) shouldBe "Назад"
-            plainName(player.openInventory.topInventory.getItem(38)) shouldBe " "
-            plainName(player.openInventory.topInventory.getItem(13)) shouldBe "Выбрать любимым"
-            plainName(player.openInventory.topInventory.getItem(42)) shouldBe "Свисток недоступен"
+            player.openInventory.topInventory.getItem(45) shouldBe null
+            player.openInventory.topInventory.getItem(38) shouldBe null
+            plainName(player.openInventory.topInventory.getItem(1)) shouldBe "Выбрать любимым"
+            plainName(player.openInventory.topInventory.getItem(2)) shouldBe "Свисток недоступен"
 
-            controller.onClick(clickEvent(player.openInventory, 13))
+            controller.onClick(clickEvent(player.openInventory, 1))
             server.scheduler.performOneTick()
             favoriteMountId shouldBe mount.id
-            plainName(player.openInventory.topInventory.getItem(13)) shouldBe "Любимый маунт"
-            plainName(player.openInventory.topInventory.getItem(42)) shouldBe "Получить свисток"
+            plainName(player.openInventory.topInventory.getItem(1)) shouldBe "Любимый маунт"
+            plainName(player.openInventory.topInventory.getItem(2)) shouldBe "Получить свисток"
 
-            controller.onClick(clickEvent(player.openInventory, 42))
+            controller.onClick(clickEvent(player.openInventory, 2))
             player.inventory.contents.count { it?.type == Material.GOAT_HORN } shouldBe 1
-            controller.onClick(clickEvent(player.openInventory, 42))
+            controller.onClick(clickEvent(player.openInventory, 2))
             player.inventory.contents.count { it?.type == Material.GOAT_HORN } shouldBe 1
         } finally {
             controller.shutdown()
@@ -172,6 +172,54 @@ class MountGuiControllerTest : TestBase() {
             "locked-first",
             "locked-second",
         )
+    }
+
+    @Test
+    fun `favorite leads owned list and catalog preserves filter and refuses locked actions`() {
+        val locked = testMount().copy(id = "locked", displayName = "Закрытый")
+        val owned = testMount().copy(id = "owned", displayName = "Первый")
+        val favorite = testMount().copy(id = "favorite", displayName = "Любимый")
+        val config = interactionConfig(MountTuningDefinition(listOf(50, 100), listOf(110, 200, 400), listOf(110, 200, 400)))
+        val sessions = mockk<MountSessionController>(relaxed = true)
+        val ownership = mockk<MountOwnership> {
+            every { profile(any(), any()) } returns MountProfile(1, false, false)
+            every { profile(any(), locked) } returns MountProfile(0, false, false)
+            every { favoriteMountId(any()) } returns favorite.id
+        }
+        val controller = mountGuiController(
+            configProvider = { config },
+            catalogProvider = { MountCatalog(listOf(locked, owned, favorite)) },
+            ownership = ownership,
+            wallet = mockk(relaxed = true),
+            purchases = mockk(relaxed = true),
+            sessions = sessions,
+        )
+        val player = server.addPlayer("FavoriteRider")
+        fun slot(index: Int) = player.openInventory.topInventory.getItem(index)
+        controller.start()
+        try {
+            controller.openList(player)
+            plainName(slot(0)) shouldBe "★ Любимый"
+            plainName(slot(1)) shouldBe "Первый"
+            slot(2) shouldBe null
+            controller.onClick(clickEvent(player.openInventory, 12))
+            controller.onClick(clickEvent(player.openInventory, 16))
+            plainName(slot(2)) shouldBe "Закрытый"
+            controller.onClick(clickEvent(player.openInventory, 2))
+            controller.onClick(clickEvent(player.openInventory, 2, ClickType.RIGHT))
+            verify(exactly = 0) { sessions.spawn(any(), any(), any(), any()) }
+            plainName(slot(2)) shouldBe "Закрытый"
+            controller.onClick(clickEvent(player.openInventory, 0, ClickType.RIGHT))
+            plainName(slot(47)) shouldBe "Уровни"
+            controller.onClick(clickEvent(player.openInventory, 45))
+            slot(12)?.itemMeta?.enchantmentGlintOverride shouldBe true
+            plainName(slot(2)) shouldBe "Закрытый"
+            controller.onClick(clickEvent(player.openInventory, 16))
+            slot(2) shouldBe null
+            plainName(slot(0)) shouldBe "★ Любимый"
+        } finally {
+            controller.shutdown()
+        }
     }
 
     @Test
@@ -215,17 +263,21 @@ class MountGuiControllerTest : TestBase() {
             plainName(first) shouldBe "Полученный"
             val lore = checkNotNull(first.itemMeta.lore()).map(PlainTextComponentSerializer.plainText()::serialize)
             lore.none { "●" in it } shouldBe true
-            lore.count(String::isEmpty).shouldBeGreaterThanOrEqual(2)
-            lore.filter(String::isNotEmpty).first() shouldBe "✔ Получен"
+            lore.first(String::isNotEmpty) shouldBe "Летающий · Уровень 2/3"
+            lore.any { "Получен" in it } shouldBe false
+            val footer = checkNotNull(first.itemMeta.lore()).takeLast(2)
+            footer.map(::controlKeys) shouldBe listOf(listOf("arc.ui.control.lmb"), listOf("arc.ui.control.rmb"))
+            player.openInventory.topInventory.size shouldBe 18
+            player.openInventory.topInventory.getItem(1) shouldBe null
             player.openInventory.topInventory.getItem(4) shouldBe null
-            plainName(player.openInventory.topInventory.getItem(53)) shouldBe " "
+            plainName(player.openInventory.topInventory.getItem(16)) shouldBe "Каталог маунтов"
         } finally {
             controller.shutdown()
         }
     }
 
     @Test
-    fun `collection card explains innate abilities and active behaviors`() {
+    fun `collection summarizes one feature and detail explains innate abilities and active behaviors`() {
         val base = testMount()
         val mount =
             base.copy(
@@ -280,11 +332,15 @@ class MountGuiControllerTest : TestBase() {
                     checkNotNull(player.openInventory.topInventory.getItem(0)?.itemMeta?.lore())
                     .map(PlainTextComponentSerializer.plainText()::serialize)
 
-            lore.contains("Особенности") shouldBe true
-            lore.contains("• Живая броня") shouldBe true
-            lore.contains("  Снижает входящий урон.") shouldBe true
-            lore.contains("• Топот") shouldBe true
-            lore.contains("  Бьёт врагов под корпусом.") shouldBe true
+            lore.any { "Живая броня" in it } shouldBe true
+            lore.any { "Топот" in it || "входящий урон" in it || "под корпусом" in it } shouldBe false
+            controller.onClick(clickEvent(player.openInventory, 0, ClickType.RIGHT))
+            val detail = checkNotNull(player.openInventory.topInventory.getItem(4)?.itemMeta?.lore())
+                .map(PlainTextComponentSerializer.plainText()::serialize)
+            detail.any { "Живая броня" in it } shouldBe true
+            detail.any { "Снижает входящий урон." in it } shouldBe true
+            detail.any { "Топот" in it } shouldBe true
+            detail.any { "Бьёт врагов под корпусом." in it } shouldBe true
         } finally {
             controller.shutdown()
         }
@@ -332,11 +388,11 @@ class MountGuiControllerTest : TestBase() {
             plainName(pricedItem) shouldBe "Доступный"
             plainName(lockedItem) shouldBe "Закрытый"
             pricedItem.itemMeta?.lore()?.map(PlainTextComponentSerializer.plainText()::serialize).orEmpty()
-                .contains("Получение: Гектор во дворе маунтов на спавне") shouldBe true
+                .any { "Гектор во дворе маунтов на спавне" in it } shouldBe true
             pricedItem.itemMeta?.lore()?.map(PlainTextComponentSerializer.plainText()::serialize).orEmpty()
                 .any { it.startsWith("Цена:") && it.contains("монет") } shouldBe true
             lockedItem.itemMeta?.lore()?.map(PlainTextComponentSerializer.plainText()::serialize).orEmpty()
-                .contains("Получение: Гектор во дворе маунтов на спавне") shouldBe true
+                .any { "Гектор во дворе маунтов на спавне" in it } shouldBe true
         } finally {
             controller.shutdown()
         }
@@ -371,11 +427,11 @@ class MountGuiControllerTest : TestBase() {
         controller.start()
         try {
             controller.openList(player)
-            val contentSlots = (0..44).toList()
             repeat(2) { page ->
                 val inventory = player.openInventory.topInventory
+                val contentSlots = 0 until inventory.size - 9
                 val cards = contentSlots.mapNotNull { inventory.getItem(it) }.filter { it.type == Material.RED_DYE }
-                cards.isNotEmpty() shouldBe true
+                cards.size shouldBe if (page == 0) 45 else 15
                 cards.forEach { card ->
                     card.type shouldBe Material.RED_DYE
                     card.type shouldNotBe Material.BEE_SPAWN_EGG
@@ -384,7 +440,7 @@ class MountGuiControllerTest : TestBase() {
                     } shouldBe true
                 }
                 // Empty content cells are genuinely empty; no category filler is painted over them.
-                contentSlots.count { inventory.getItem(it) == null } shouldBe if (page == 0) 0 else 30
+                contentSlots.count { inventory.getItem(it) == null } shouldBe if (page == 0) 0 else 3
                 inventory.getItem(0) shouldNotBe null
                 if (page == 0) controller.onClick(clickEvent(player.openInventory, 53))
             }
@@ -394,7 +450,7 @@ class MountGuiControllerTest : TestBase() {
     }
 
     @Test
-    fun `mount list navigation uses gray ItemsAdder triangle models`() {
+    fun `page arrows use active and disabled pack models on full and compact pages`() {
         val mounts = (0 until 60).map { index -> testMount().copy(id = "triangle-$index", displayName = "Маунт $index") }
         val ownership = mockk<MountOwnership> {
             every { profile(any(), any()) } returns MountProfile(1, false, false)
@@ -414,18 +470,32 @@ class MountGuiControllerTest : TestBase() {
         controller.start()
         try {
             controller.openList(player)
-            player.openInventory.topInventory.getItem(53)?.customModelDataOrNull shouldBe 11012
-            player.openInventory.topInventory.getItem(53)?.type shouldBe Material.BLUE_STAINED_GLASS_PANE
+            val first = player.openInventory.topInventory
+            first.getItem(45)?.type shouldBe Material.ARROW
+            first.getItem(45)?.customModelDataOrNull shouldBe 51812
+            first.getItem(53)?.type shouldBe Material.ARROW
+            first.getItem(53)?.customModelDataOrNull shouldBe 51811
+            first.getItem(45)?.itemMeta?.lore().orEmpty().flatMap(::controlKeys) shouldBe emptyList()
+            first.getItem(53)?.itemMeta?.lore().orEmpty().flatMap(::controlKeys) shouldBe listOf("arc.ui.control.lmb")
+            controller.onClick(clickEvent(player.openInventory, 45))
+            player.openInventory.topInventory shouldBe first
             controller.onClick(clickEvent(player.openInventory, 53))
-            player.openInventory.topInventory.getItem(45)?.customModelDataOrNull shouldBe 11013
-            player.openInventory.topInventory.getItem(45)?.type shouldBe Material.BLUE_STAINED_GLASS_PANE
+            val last = player.openInventory.topInventory
+            last.size shouldBe 27
+            last.getItem(18)?.customModelDataOrNull shouldBe 51810
+            last.getItem(18)?.type shouldBe Material.ARROW
+            last.getItem(26)?.customModelDataOrNull shouldBe 51813
+            controller.onClick(clickEvent(player.openInventory, 26))
+            player.openInventory.topInventory shouldBe last
+            controller.onClick(clickEvent(player.openInventory, 18))
+            plainName(player.openInventory.topInventory.getItem(0)) shouldBe "Маунт 0"
         } finally {
             controller.shutdown()
         }
     }
 
     @Test
-    fun `catalog grids keep content empty while action screens fill their backgrounds`() {
+    fun `illustrated menus keep unused cells clear and standard children retain their backgrounds`() {
         val mount = testMount().copy(displayName = "Вредина")
         val profile = MountProfile(1, false, false)
         val ownership = mockk<MountOwnership> {
@@ -443,32 +513,23 @@ class MountGuiControllerTest : TestBase() {
             )
         val player = server.addPlayer("LayoutRider")
 
-        fun assertBottomOnly(vararg contentSlots: Int) {
+        fun assertCard() {
             val inventory = player.openInventory.topInventory
-            val expectedContent = contentSlots.toSet()
-            (0 until inventory.size - 9)
-                .filterNot(expectedContent::contains)
-                .forEach { slot -> inventory.getItem(slot) shouldBe null }
-            (inventory.size - 9 until inventory.size).forEach { slot ->
-                inventory.getItem(slot) shouldNotBe null
-            }
-        }
-
-        fun assertDetailBackground(vararg contentSlots: Int) {
-            val inventory = player.openInventory.topInventory
-            val expectedContent = contentSlots.toSet()
-            (0 until inventory.size).filterNot(expectedContent::contains).forEach { slot ->
-                inventory.getItem(slot)?.type shouldBe Material.GRAY_STAINED_GLASS_PANE
-            }
+            inventory.size shouldBe 54
+            val occupied = setOf(1, 2, 4, 6, 7, 11, 12, 40, 45, 47, 49, 51)
+            (0 until inventory.size).filter { inventory.getItem(it) != null }.toSet() shouldBe occupied
+            plainName(inventory.getItem(4)) shouldBe "Вредина"
+            plainName(inventory.getItem(45)) shouldBe "Назад"
         }
 
         controller.start()
         try {
             controller.openList(player)
-            assertBottomOnly(0)
+            val root = player.openInventory.topInventory
+            (0 until root.size).filter { root.getItem(it) != null } shouldBe listOf(0, 9, 11, 12, 13, 14, 16, 17)
             controller.onClick(clickEvent(player.openInventory, 0, ClickType.RIGHT))
-            assertDetailBackground(4, 13, 20, 22, 24, 36, 42)
-            controller.onClick(clickEvent(player.openInventory, 20))
+            assertCard()
+            controller.onClick(clickEvent(player.openInventory, 47))
             player.openInventory.topInventory.contents.all { it != null } shouldBe true
             plainName(player.openInventory.topInventory.getItem(11)) shouldBe "Уровень 1 · открыт"
             plainName(player.openInventory.topInventory.getItem(13)) shouldBe "Уровень 2 · доступен"
@@ -478,14 +539,13 @@ class MountGuiControllerTest : TestBase() {
             player.openInventory.topInventory.size shouldBe 27
             player.openInventory.topInventory.getItem(22)?.type shouldBe Material.GRAY_STAINED_GLASS_PANE
             controller.onClick(clickEvent(player.openInventory, 18))
-            assertDetailBackground(4, 13, 20, 22, 24, 36, 42)
-            controller.onClick(clickEvent(player.openInventory, 24))
-            player.openInventory.topInventory.size shouldBe 54
-            controller.onClick(clickEvent(player.openInventory, 2))
-            assertBottomOnly(0, 1)
-            controller.onClick(clickEvent(player.openInventory, 49))
-            player.openInventory.topInventory.size shouldBe 54
-            plainName(player.openInventory.topInventory.getItem(45)) shouldBe "Назад"
+            assertCard()
+            controller.onClick(clickEvent(player.openInventory, 6))
+            val skins = player.openInventory.topInventory
+            (2..44).forEach { skins.getItem(it) shouldBe null }
+            (45..53).forEach { skins.getItem(it) shouldNotBe null }
+            controller.onClick(clickEvent(player.openInventory, 45))
+            assertCard()
         } finally {
             controller.shutdown()
         }
@@ -519,8 +579,10 @@ class MountGuiControllerTest : TestBase() {
                     open(player)
                     val inventory = player.openInventory.topInventory
                     inventory.size shouldBe size
-                    plainName(inventory.getItem(size - 5)) shouldBe "Фильтр коллекции"
-                    (size - 9 until size).forEach { inventory.getItem(it) shouldNotBe null }
+                    plainName(inventory.getItem(size - 7)) shouldBe "Все · $count"
+                    inventory.getItem(size - 2) shouldBe null
+                    (size - 9 until size).filter { inventory.getItem(it) != null } shouldBe
+                        listOf(0, 2, 3, 4, 5, 8).map { size - 9 + it }
                     if (count == 0) plainName(inventory.getItem(4)) shouldBe "Коллекция пока пуста"
                     if (count == 1) (1..8).forEach { inventory.getItem(it) shouldBe null }
                     if (count == 46) {
@@ -561,30 +623,25 @@ class MountGuiControllerTest : TestBase() {
         try {
             controller.openUpgrades(player)
             val footer = checkNotNull(player.openInventory.topInventory.getItem(0)?.itemMeta?.lore()).takeLast(2)
-            footer.map(PlainTextComponentSerializer.plainText()::serialize) shouldBe
-                listOf("ЛКМ — повышение уровня", "ПКМ — покупка улучшений")
-            val footerMarkup = footer.map(net.kyori.adventure.text.minimessage.MiniMessage.miniMessage()::serialize)
-            footerMarkup[0].contains("#92bed8", ignoreCase = true) shouldBe true
-            footerMarkup[1].contains("#ff9f0f", ignoreCase = true) shouldBe true
-            controller.onClick(clickEvent(player.openInventory, 13))
-            player.openInventory.topInventory.getItem(13)?.type shouldBe Material.FEATHER
+            footer.map(::controlKeys) shouldBe listOf(listOf("arc.ui.control.lmb"), listOf("arc.ui.control.rmb"))
+            val names = footer.map(PlainTextComponentSerializer.plainText()::serialize)
+            names[0].endsWith("повысить уровень", ignoreCase = true) shouldBe true
+            names[1].endsWith("настроить", ignoreCase = true) shouldBe true
+            controller.onClick(clickEvent(player.openInventory, 12))
+            player.openInventory.topInventory.getItem(12)?.type shouldBe Material.FEATHER
             controller.onClick(clickEvent(player.openInventory, 0))
             player.openInventory.topInventory.size shouldBe 27
             plainName(player.openInventory.topInventory.getItem(11)) shouldBe "Уровень 1 · открыт"
             controller.onClick(clickEvent(player.openInventory, 18))
             player.openInventory.topInventory.size shouldBe 18
-            player.openInventory.topInventory.getItem(13)?.type shouldBe Material.FEATHER
+            player.openInventory.topInventory.getItem(12)?.itemMeta?.enchantmentGlintOverride shouldBe true
             controller.onClick(clickEvent(player.openInventory, 0, ClickType.RIGHT))
-            player.openInventory.topInventory.size shouldBe 45
-            plainName(player.openInventory.topInventory.getItem(24)) shouldBe "Настройки"
-            controller.onClick(clickEvent(player.openInventory, 24))
             player.openInventory.topInventory.size shouldBe 54
             plainName(player.openInventory.topInventory.getItem(45)) shouldBe "Назад"
+            plainName(player.openInventory.topInventory.getItem(40)) shouldBe "Ночное зрение"
             controller.onClick(clickEvent(player.openInventory, 45))
-            player.openInventory.topInventory.size shouldBe 45
-            controller.onClick(clickEvent(player.openInventory, 36))
             player.openInventory.topInventory.size shouldBe 18
-            player.openInventory.topInventory.getItem(13)?.type shouldBe Material.FEATHER
+            player.openInventory.topInventory.getItem(12)?.itemMeta?.enchantmentGlintOverride shouldBe true
             verify(exactly = 0) { purchases.purchaseLevel(any(), any(), any(), any()) }
         } finally {
             controller.shutdown()
@@ -643,7 +700,7 @@ class MountGuiControllerTest : TestBase() {
         controller.start()
         try {
             controller.openDetail(player, mount.id)
-            controller.onClick(clickEvent(player.openInventory, 20))
+            controller.onClick(clickEvent(player.openInventory, 47))
             controller.onClick(clickEvent(player.openInventory, 13))
             player.openInventory.topInventory.size shouldBe 27
             verify(exactly = 0) { purchases.purchaseLevel(any(), mount, 2, any()) }
@@ -704,27 +761,20 @@ class MountGuiControllerTest : TestBase() {
         controller.start()
         try {
             controller.openDetail(player, mount.id)
-            controller.onClick(clickEvent(player.openInventory, 20))
+            controller.onClick(clickEvent(player.openInventory, 47))
             controller.onClick(clickEvent(player.openInventory, 13))
             player.openInventory.topInventory.size shouldBe 27
 
             controller.onClick(clickEvent(player.openInventory, 18))
-            controller.onClick(clickEvent(player.openInventory, 31))
-            controller.onClick(clickEvent(player.openInventory, 31))
-            player.openInventory.topInventory.size shouldBe 45
-            controller.onClick(clickEvent(player.openInventory, 40))
-            player.openInventory.topInventory.size shouldBe 45
-
-            controller.onClick(clickEvent(player.openInventory, 24))
             player.openInventory.topInventory.size shouldBe 54
             controller.onClick(clickEvent(player.openInventory, 40))
+            controller.onClick(clickEvent(player.openInventory, 7))
+            player.openInventory.topInventory.size shouldBe 54
             controller.onClick(clickEvent(player.openInventory, 6))
-            player.openInventory.topInventory.size shouldBe 54
-            controller.onClick(clickEvent(player.openInventory, 2))
             player.openInventory.topInventory.size shouldBe 54
             controller.onClick(clickEvent(player.openInventory, 1))
             player.openInventory.topInventory.size shouldBe 54
-            controller.onClick(clickEvent(player.openInventory, 49))
+            controller.onClick(clickEvent(player.openInventory, 45))
             player.openInventory.topInventory.size shouldBe 54
             verify(exactly = 0) { purchases.purchaseLevel(any(), any(), any(), any()) }
             verify(exactly = 0) { purchases.purchaseAbility(any(), any(), any(), any()) }
@@ -764,7 +814,7 @@ class MountGuiControllerTest : TestBase() {
         try {
             controller.openShop(player)
             controller.onClick(clickEvent(player.openInventory, 0))
-            controller.onClick(clickEvent(player.openInventory, 20))
+            controller.onClick(clickEvent(player.openInventory, 47))
             controller.onClick(clickEvent(player.openInventory, 13))
             player.openInventory.topInventory.size shouldBe 27
             atMerchant = false
@@ -800,7 +850,7 @@ class MountGuiControllerTest : TestBase() {
             controller.openShop(player)
             atMerchant = false
             controller.onClick(clickEvent(player.openInventory, 0))
-            player.openInventory.topInventory.size shouldBe 54
+            player.openInventory.topInventory.size shouldBe 18
             plainName(player.openInventory.topInventory.getItem(0)) shouldBe "Доступный"
         } finally {
             controller.shutdown()
@@ -847,27 +897,30 @@ class MountGuiControllerTest : TestBase() {
             )
         val player = server.addPlayer("IconRider")
 
-        fun categoryIcon() = checkNotNull(player.openInventory.topInventory.getItem(49))
-
-        controller.openList(player)
-        categoryIcon().type shouldBe Material.COMPASS
-        categoryIcon().customModelDataOrNull shouldBe 11023
-
-        controller.onClick(clickEvent(player.openInventory, 49))
-        categoryIcon().type shouldBe Material.FEATHER
-        categoryIcon().customModelDataOrNull shouldBe 11024
-
-        controller.onClick(clickEvent(player.openInventory, 49))
-        categoryIcon().type shouldBe Material.SADDLE
-        categoryIcon().customModelDataOrNull shouldBe 11025
-
-        controller.onClick(clickEvent(player.openInventory, 49))
-        categoryIcon().type shouldBe Material.HEART_OF_THE_SEA
-        categoryIcon().customModelDataOrNull shouldBe 11026
+        controller.start()
+        try {
+            controller.openList(player)
+            val controls = listOf(Material.COMPASS, Material.FEATHER, Material.SADDLE, Material.HEART_OF_THE_SEA)
+            controls.forEachIndexed { index, material ->
+                val icon = checkNotNull(player.openInventory.topInventory.getItem(11 + index))
+                icon.type shouldBe material
+                icon.customModelDataOrNull shouldBe 11023 + index
+            }
+            listOf(14 to "Вода", 12 to "Воздух", 13 to "Земля", 11 to "Все").forEach { (slot, title) ->
+                controller.onClick(clickEvent(player.openInventory, slot))
+                val inventory = player.openInventory.topInventory
+                val count = if (slot == 11) 3 else 1
+                plainName(inventory.getItem(slot)) shouldBe "$title · $count"
+                (0..8).count { inventory.getItem(it) != null } shouldBe count
+                (11..14).filter { inventory.getItem(it)?.itemMeta?.enchantmentGlintOverride == true } shouldBe listOf(slot)
+            }
+        } finally {
+            controller.shutdown()
+        }
     }
 
     @Test
-    fun `detail routes settings and levels independently and free tuning stays in settings`() {
+    fun `detail edits tuning directly and levels return to the same card`() {
         val mount =
             testMount().copy(
                 movement = MountMovement.WALKING,
@@ -907,6 +960,7 @@ class MountGuiControllerTest : TestBase() {
             every { idleTimeout } returns Duration.ofMinutes(5)
             every { purchasesEnabled } returns true
             every { quickSummonWhistle } returns true
+            every { motionTiming } returns MountMotionTiming(Duration.ofMillis(250), Duration.ZERO, Duration.ofMillis(200))
             every { this@mockk.tuning } returns tuning
             every { guiStyle(any()) } returns MountGuiItemStyle()
             every { message(any(), any()) } answers { secondArg() }
@@ -942,12 +996,7 @@ class MountGuiControllerTest : TestBase() {
         controller.start()
         try {
             controller.openDetail(player, mount.id)
-            plainName(player.openInventory.topInventory.getItem(20)) shouldBe "Уровни"
-            plainName(player.openInventory.topInventory.getItem(24)) shouldBe "Настройки"
-            controller.onClick(clickEvent(player.openInventory, 31))
-            controller.onClick(clickEvent(player.openInventory, 40))
-            player.openInventory.topInventory.size shouldBe 45
-            controller.onClick(clickEvent(player.openInventory, 24))
+            plainName(player.openInventory.topInventory.getItem(47)) shouldBe "Уровни"
             player.openInventory.topInventory.size shouldBe 54
             plainName(player.openInventory.topInventory.getItem(40)) shouldBe "Ночное зрение"
 
@@ -968,7 +1017,7 @@ class MountGuiControllerTest : TestBase() {
             checkNotNull(player.openInventory.topInventory.getItem(33)?.itemMeta?.lore())
                 .map(PlainTextComponentSerializer.plainText()::serialize)
                 .any { it == "Особый размер" } shouldBe true
-            plainName(player.openInventory.topInventory.getItem(49)) shouldBe "Корпус: всегда виден"
+            plainName(player.openInventory.topInventory.getItem(51)) shouldBe "Корпус: всегда виден"
 
             controller.onClick(clickEvent(player.openInventory, 30))
             verify(exactly = 1) { purchases.setSizeTuning(any(), mount, "standard", any()) }
@@ -979,7 +1028,7 @@ class MountGuiControllerTest : TestBase() {
             controller.onClick(clickEvent(player.openInventory, 29))
             verify(exactly = 1) { purchases.setSizeTuning(any(), mount, "keychain", any()) }
 
-            controller.onClick(clickEvent(player.openInventory, 49))
+            controller.onClick(clickEvent(player.openInventory, 51))
             verify(exactly = 1) { purchases.setRiderViewAutoHide(any(), mount, true, any()) }
 
             controller.onClick(clickEvent(player.openInventory, 24))
@@ -994,15 +1043,14 @@ class MountGuiControllerTest : TestBase() {
             verify(exactly = 0) { purchases.purchaseSkin(any(), any(), any(), any()) }
             verify(exactly = 0) { purchases.purchaseSize(any(), any(), any(), any()) }
 
-            controller.onClick(clickEvent(player.openInventory, 45))
-            player.openInventory.topInventory.size shouldBe 45
-            controller.onClick(clickEvent(player.openInventory, 20))
+            player.openInventory.topInventory.getItem(45) shouldBe null
+            controller.onClick(clickEvent(player.openInventory, 47))
             plainName(player.openInventory.topInventory.getItem(13)) shouldBe "Уровень 2 · открыт"
             player.openInventory.topInventory.getItem(22)?.type shouldBe Material.GRAY_STAINED_GLASS_PANE
             controller.onClick(clickEvent(player.openInventory, 22))
             player.openInventory.topInventory.size shouldBe 27
             controller.onClick(clickEvent(player.openInventory, 18))
-            player.openInventory.topInventory.size shouldBe 45
+            player.openInventory.topInventory.size shouldBe 54
         } finally {
             controller.shutdown()
         }
@@ -1050,6 +1098,7 @@ class MountGuiControllerTest : TestBase() {
             every { idleTimeout } returns Duration.ofMinutes(5)
             every { purchasesEnabled } returns true
             every { quickSummonWhistle } returns true
+            every { motionTiming } returns MountMotionTiming(Duration.ofMillis(250), Duration.ZERO, Duration.ofMillis(200))
             every { this@mockk.tuning } returns tuning
             every { guiStyle(any()) } returns MountGuiItemStyle()
             every { message(any(), any()) } answers { secondArg() }
@@ -1070,22 +1119,21 @@ class MountGuiControllerTest : TestBase() {
         controller.start()
         try {
             controller.openDetail(player, ravager.id)
-            controller.onClick(clickEvent(player.openInventory, 24))
-            controller.onClick(clickEvent(player.openInventory, 2))
+            controller.onClick(clickEvent(player.openInventory, 6))
 
             val classicLore = checkNotNull(player.openInventory.topInventory.getItem(0)?.itemMeta?.lore())
                 .map(PlainTextComponentSerializer.plainText()::serialize)
             classicLore.any { "0.82" in it || "взрослый" in it } shouldBe false
-            classicLore.first() shouldBe "Базовый облик без следа."
+            classicLore.first(String::isNotEmpty) shouldBe "Базовый облик без следа."
 
             val starlightLore = checkNotNull(player.openInventory.topInventory.getItem(1)?.itemMeta?.lore())
                 .map(PlainTextComponentSerializer.plainText()::serialize)
             starlightLore.any { it == "След: Звёздный след" } shouldBe true
             starlightLore.any { "END_ROD" in it || "0.82" in it || "взрослый" in it } shouldBe false
 
-            controller.onClick(clickEvent(player.openInventory, 49))
+            controller.onClick(clickEvent(player.openInventory, 45))
             player.openInventory.topInventory.size shouldBe 54
-            plainName(player.openInventory.topInventory.getItem(45)) shouldBe "Назад"
+            plainName(player.openInventory.topInventory.getItem(4)) shouldBe "Разоритель"
         } finally {
             controller.shutdown()
         }
@@ -1106,6 +1154,7 @@ class MountGuiControllerTest : TestBase() {
             every { idleTimeout } returns Duration.ofMinutes(5)
             every { purchasesEnabled } returns true
             every { quickSummonWhistle } returns true
+            every { motionTiming } returns MountMotionTiming(Duration.ofMillis(250), Duration.ZERO, Duration.ofMillis(200))
             every { this@mockk.tuning } returns tuning
             every { guiStyle(any()) } returns MountGuiItemStyle()
             every { message(any(), any()) } answers { secondArg() }
@@ -1129,8 +1178,7 @@ class MountGuiControllerTest : TestBase() {
         try {
             controller.openShop(player)
             controller.onClick(clickEvent(player.openInventory, 0))
-            controller.onClick(clickEvent(player.openInventory, 24))
-            controller.onClick(clickEvent(player.openInventory, 6))
+            controller.onClick(clickEvent(player.openInventory, 7))
 
             plainName(player.openInventory.topInventory.getItem(15)) shouldBe "Недостаточно средств"
             player.openInventory.topInventory.contents.all { it != null } shouldBe true
@@ -1147,7 +1195,7 @@ class MountGuiControllerTest : TestBase() {
     }
 
     @Test
-    fun `canceling an ability confirmation returns to settings without purchase`() {
+    fun `canceling an ability confirmation returns to the combined card without purchase`() {
         val mount = testMount()
         val ownership = mockk<MountOwnership> {
             every { profile(any(), mount) } returns MountProfile(1, false, false)
@@ -1171,7 +1219,6 @@ class MountGuiControllerTest : TestBase() {
         try {
             controller.openShop(player)
             controller.onClick(clickEvent(player.openInventory, 0))
-            controller.onClick(clickEvent(player.openInventory, 24))
             controller.onClick(clickEvent(player.openInventory, 40))
             player.openInventory.topInventory.size shouldBe 27
             controller.onClick(clickEvent(player.openInventory, 11))
@@ -1221,29 +1268,26 @@ class MountGuiControllerTest : TestBase() {
         try {
             controller.openShop(player)
             controller.onClick(clickEvent(player.openInventory, 0))
-            nonLeftClicks.forEach { controller.onClick(clickEvent(player.openInventory, 13, it)) }
+            nonLeftClicks.forEach { controller.onClick(clickEvent(player.openInventory, 1, it)) }
             verify(exactly = 0) { ownership.setFavoriteMount(any(), any()) }
-            nonLeftClicks.forEach { controller.onClick(clickEvent(player.openInventory, 24, it)) }
-            player.openInventory.topInventory.size shouldBe 45
-
-            controller.onClick(clickEvent(player.openInventory, 24))
+            nonLeftClicks.forEach { controller.onClick(clickEvent(player.openInventory, 47, it)) }
             player.openInventory.topInventory.size shouldBe 54
             nonLeftClicks.forEach {
                 controller.onClick(clickEvent(player.openInventory, 40, it))
                 controller.onClick(clickEvent(player.openInventory, 6, it))
-                controller.onClick(clickEvent(player.openInventory, 2, it))
+                controller.onClick(clickEvent(player.openInventory, 7, it))
                 player.openInventory.topInventory.size shouldBe 54
             }
 
-            controller.onClick(clickEvent(player.openInventory, 2))
+            controller.onClick(clickEvent(player.openInventory, 6))
             player.openInventory.topInventory.size shouldBe 54
             nonLeftClicks.forEach {
                 controller.onClick(clickEvent(player.openInventory, 1, it))
-                controller.onClick(clickEvent(player.openInventory, 49, it))
+                controller.onClick(clickEvent(player.openInventory, 45, it))
                 player.openInventory.topInventory.size shouldBe 54
             }
 
-            controller.onClick(clickEvent(player.openInventory, 49))
+            controller.onClick(clickEvent(player.openInventory, 45))
             player.openInventory.topInventory.size shouldBe 54
             controller.onClick(clickEvent(player.openInventory, 40))
             player.openInventory.topInventory.size shouldBe 27
@@ -1314,7 +1358,7 @@ class MountGuiControllerTest : TestBase() {
             controller.onClick(clickEvent(player.openInventory, 53))
             plainName(player.openInventory.topInventory.getItem(0)) shouldBe "Маунт 45"
             nonLeftClicks.forEach {
-                controller.onClick(clickEvent(player.openInventory, 45, it))
+                controller.onClick(clickEvent(player.openInventory, 18, it))
                 plainName(player.openInventory.topInventory.getItem(0)) shouldBe "Маунт 45"
             }
 
@@ -1334,11 +1378,12 @@ class MountGuiControllerTest : TestBase() {
 
             controller.openList(player)
             controller.onClick(clickEvent(player.openInventory, 49))
-            player.openInventory.topInventory.getItem(49)?.type shouldBe Material.FEATHER
-
-            controller.openList(player)
+            plainName(player.openInventory.topInventory.getItem(4)) shouldBe "В этой категории пока пусто"
+            controller.onClick(clickEvent(player.openInventory, 12))
+            player.openInventory.topInventory.getItem(48)?.itemMeta?.enchantmentGlintOverride shouldBe true
             controller.onClick(clickEvent(player.openInventory, 0, ClickType.RIGHT))
-            player.openInventory.topInventory.size shouldBe 45
+            player.openInventory.topInventory.size shouldBe 54
+            plainName(player.openInventory.topInventory.getItem(47)) shouldBe "Уровни"
         } finally {
             controller.shutdown()
         }
@@ -1381,9 +1426,18 @@ class MountGuiControllerTest : TestBase() {
             every { idleTimeout } returns Duration.ofMinutes(5)
             every { purchasesEnabled } returns true
             every { quickSummonWhistle } returns true
+            every { motionTiming } returns MountMotionTiming(Duration.ofMillis(250), Duration.ZERO, Duration.ofMillis(200))
             every { backCommand } returns ""
             every { this@mockk.tuning } returns tuning
-            every { guiStyle(any()) } returns MountGuiItemStyle()
+            every { guiStyle(any()) } answers {
+                when (firstArg<MountGuiItemRole>()) {
+                    MountGuiItemRole.PREVIOUS -> MountGuiItemStyle(Material.ARROW, 51810)
+                    MountGuiItemRole.NEXT -> MountGuiItemStyle(Material.ARROW, 51811)
+                    MountGuiItemRole.PREVIOUS_DISABLED -> MountGuiItemStyle(Material.ARROW, 51812)
+                    MountGuiItemRole.NEXT_DISABLED -> MountGuiItemStyle(Material.ARROW, 51813)
+                    else -> MountGuiItemStyle()
+                }
+            }
             every { message(any(), any()) } answers { secondArg() }
             every { guiText(any(), any()) } answers { secondArg() }
             every { guiLines(any(), any()) } answers { secondArg() }
@@ -1413,6 +1467,11 @@ class MountGuiControllerTest : TestBase() {
             transfers = transfers,
             merchantAllowed = merchantAllowed,
         )
+    }
+
+    private fun controlKeys(component: Component): List<String> = buildList {
+        if (component is TranslatableComponent && component.key().startsWith("arc.ui.control.")) add(component.key())
+        component.children().forEach { addAll(controlKeys(it)) }
     }
 
     private fun plainName(stack: org.bukkit.inventory.ItemStack?): String =

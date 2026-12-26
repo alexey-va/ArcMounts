@@ -7,99 +7,113 @@ import org.junit.jupiter.api.Test
 import ru.arc.TestBase
 import ru.arc.config.Config
 import ru.arc.config.ConfigManager
+import ru.arc.menu.MenuId
+import ru.arc.menu.MenuSlot
+import ru.arc.menu.MenuValidationCode
+import ru.arc.menu.MenuValidationException
 import java.nio.file.Files
 import java.util.concurrent.Executors
 
 class MountMenuConfigurationTest : TestBase() {
     @Test
-    fun `worker resolves all mount defaults despite host resource collision and preserves operator values`() {
-        val menuRoot = Files.createDirectories(dataPath.resolve("host-collision"))
-        val seed = Config(menuRoot, MountMenuConfiguration.RESOURCE)
+    fun `worker projects the illustrated layouts even when the host only ships its own catalog`() {
+        val root = Files.createDirectories(dataPath.resolve("host-collision"))
+        val seed = Config(root, MountMenuConfiguration.RESOURCE)
         seed.keys("menus.layouts") shouldBe setOf("host-only")
-        seed.setInt("menus.layouts.mount-detail.elements.favorite.slot", 12)
-        seed.setString("menus.templates.background.material", "BLACK_STAINED_GLASS_PANE")
+        seed.setInt("menus.layouts.mount-skins.elements.previous.slot", 45)
+        seed.setInt("menus.layouts.mount-skins.elements.back.slot", 49)
+        seed.setInt("menus.layouts.mount-skins.elements.next.slot", 53)
         seed.saveStrict()
+        val host = root.resolve(MountMenuConfiguration.RESOURCE)
+        val before = Files.readString(host)
 
         val prepared = Executors.newSingleThreadExecutor().use { executor ->
-            executor.submit<MountMenuConfiguration.Prepared> {
+            executor.submit<Config> {
                 val loader = object : ClassLoader(null) {}
                 Thread.currentThread().contextClassLoader = loader
-                MountMenuConfiguration.prepare(menuRoot).also {
+                MountMenuConfiguration.prepare(root).also {
                     assertSame(loader, Thread.currentThread().contextClassLoader)
                 }
             }.get()
         }
-        val parsed = MountMenuConfiguration.parse(prepared, transferSlot = 38)
-        val required = setOf("mount-list", "mount-detail", "mount-progression", "mount-tuning", "mount-skins", "mount-confirm")
-        parsed.catalog.layouts.keys.map { it.value }.toSet().containsAll(required) shouldBe true
-        parsed.catalog.layouts.keys.any { it.value == "host-only" } shouldBe false
-        val disk = Config(menuRoot, MountMenuConfiguration.RESOURCE)
-        disk.intOrNull("menus.layouts.host-only.elements.info.slot") shouldBe 4
-        disk.stringOrNull("menus.templates.host-info.name") shouldBe "Operator host menu"
-        disk.intOrNull("menus.layouts.mount-detail.elements.favorite.slot") shouldBe 12
-        disk.stringOrNull("menus.templates.background.material") shouldBe "BLACK_STAINED_GLASS_PANE"
-        disk.keys("menus.layouts").containsAll(required + "host-only") shouldBe true
+        val catalog = MountMenuConfiguration.parse(prepared).catalog
+        catalog.layouts.keys.any { it.value == "host-only" || it.value == "mount-tuning" } shouldBe false
+        val skins = catalog.require(MenuId.of("mount-skins"))
+        listOf("back", "previous", "next").map { skins.slot(it).index } shouldBe listOf(45, 48, 50)
+        for (rows in 2..6) {
+            for (empty in listOf(false, true)) {
+                val layout = catalog.require(MountMenuConfiguration.listLayoutId(rows, empty))
+                layout.rows shouldBe rows
+                val footer = (rows - 1) * 9
+                val controls = listOf("previous", "filter-all", "filter-flying", "filter-walking", "filter-swimming", "collection", "next")
+                controls.map { layout.slot(it).index - footer } shouldBe listOf(0, 2, 3, 4, 5, 7, 8)
+                if (empty) {
+                    layout.slot("info").index shouldBe (rows - 2) / 2 * 9 + 4
+                } else {
+                    layout.region("mounts").map(MenuSlot::index) shouldBe (0 until footer).toList()
+                }
+            }
+        }
+        Files.readString(host) shouldBe before
+        Files.exists(root.resolve("guis/mounts-defaults.yml")) shouldBe false
     }
 
     @Test
-    fun `worker restores context loader when saving merged defaults fails`() {
-        val menuRoot = Files.createDirectories(dataPath.resolve("failed-default-save"))
-        ConfigManager.of(menuRoot, MountMenuConfiguration.RESOURCE)
-        val menuFile = menuRoot.resolve(MountMenuConfiguration.RESOURCE)
-        Files.delete(menuFile)
-        Files.createDirectory(menuFile)
-        Files.writeString(menuFile.resolve("operator-file"), "Keep this directory nonempty")
-
-        Executors.newSingleThreadExecutor().use { executor ->
-            executor.submit {
-                val loader = object : ClassLoader(null) {}
-                Thread.currentThread().contextClassLoader = loader
-                assertThrows(Exception::class.java) { MountMenuConfiguration.prepare(menuRoot) }
-                assertSame(loader, Thread.currentThread().contextClassLoader)
-            }.get()
+    fun `legacy settings and transfer slots never overwrite the new controls or the host file on reload`() {
+        val root = Files.createDirectories(dataPath.resolve("operator-menu-file"))
+        val seed = Config(root, MountMenuConfiguration.RESOURCE)
+        seed.setInt("menus.layouts.mount-list.elements.filter.slot", 49)
+        seed.setInt("menus.layouts.mount-detail.rows", 5)
+        seed.setInt("menus.layouts.mount-detail.elements.favorite.slot", 13)
+        seed.setInt("menus.layouts.mount-detail.elements.glow.slot", 24)
+        seed.setInt("menus.layouts.mount-detail.elements.skins.slot", 40)
+        seed.setInt("menus.layouts.mount-detail.elements.transfer.slot", 38)
+        seed.setInt("menus.layouts.mount-tuning.rows", 5)
+        seed.setInt("menus.layouts.mount-tuning.elements.back.slot", 36)
+        seed.setInt("menus.layouts.mount-progression.elements.tuning.slot", 22)
+        seed.setInt("menus.layouts.mount-progression.elements.info.slot", 3)
+        seed.setInt("menus.layouts.mount-confirm.elements.accept.slot", 16)
+        seed.setInt("menus.layouts.mount-skins.elements.back.slot", 47)
+        seed.setString("menus.templates.background.material", "BLACK_STAINED_GLASS_PANE")
+        seed.setString("menus.layouts.contracts-detail.elements.deposit.template", "operator-contract-button")
+        seed.setString("menus.templates.operator-contract-button.name", "Operator deposit button")
+        seed.saveStrict()
+        val host = root.resolve(MountMenuConfiguration.RESOURCE)
+        val before = Files.readString(host)
+        val cached = ConfigManager.of(root, MountMenuConfiguration.RESOURCE)
+        repeat(2) {
+            val catalog = MountMenuConfiguration.load(root).catalog
+            catalog.layouts.keys.any { it.value == "contracts-detail" || it.value == "mount-tuning" } shouldBe false
+            val detail = catalog.require(MenuId.of("mount-detail"))
+            detail.rows shouldBe 6
+            val controls = listOf("favorite", "whistle", "icon", "skins", "glow", "back", "upgrade", "summon", "rider-view")
+            controls.map { detail.slot(it).index } shouldBe listOf(1, 2, 4, 6, 7, 45, 47, 49, 51)
+            listOf("speed", "step", "size", "ability").forEachIndexed { index, group ->
+                val first = 11 + index * 9
+                MountMenuConfiguration.optionIds(group).map { detail.slot(it).index } shouldBe (first..first + 4).toList()
+            }
+            detail.elements.keys.any { it.value == "transfer" || it.value == "settings" } shouldBe false
+            catalog.require(MenuId.of("mount-progression")).slot("info").index shouldBe 3
+            catalog.require(MenuId.of("mount-skins")).slot("back").index shouldBe 47
+            catalog.require(MenuId.of("mount-confirm")).slot("accept").index shouldBe 16
+            cached.intOrNull("menus.layouts.mount-detail.elements.glow.slot") shouldBe 24
+            cached.stringOrNull("menus.templates.operator-contract-button.name") shouldBe "Operator deposit button"
+            cached.stringOrNull("menus.templates.background.material") shouldBe "BLACK_STAINED_GLASS_PANE"
+            Files.readString(host) shouldBe before
+            ConfigManager.reloadAll()
         }
     }
 
     @Test
-    fun `filtered child projection preserves host layouts through migration and reload`() {
-        val menuRoot = Files.createDirectories(dataPath.resolve("operator-menu-file"))
-        val seed = Config(menuRoot, MountMenuConfiguration.RESOURCE)
-        seed.setInt("menus.layouts.mount-detail.elements.glow.slot", 21)
-        seed.setString("menus.layouts.mount-detail.elements.glow.template", "background")
-        seed.setString("menus.layouts.mount-detail.elements.skins.template", "background")
-        seed.setInt("menus.layouts.mount-tuning.rows", 5)
-        seed.setInt("menus.layouts.mount-tuning.elements.back.slot", 36)
-        seed.setInt("menus.layouts.mount-tuning.elements.rider-view.slot", 40)
-        seed.setInt("menus.layouts.contracts-detail.rows", 3)
-        seed.setString("menus.layouts.contracts-detail.background.template", "background")
-        seed.setInt("menus.layouts.contracts-detail.elements.deposit.slot", 13)
-        seed.setString("menus.layouts.contracts-detail.elements.deposit.template", "operator-contract-button")
-        seed.setString("menus.templates.operator-contract-button.material", "PAPER")
-        seed.setString("menus.templates.operator-contract-button.name", "Operator deposit button")
+    fun `an invalid inherited confirmation layout is rejected without changing operator data`() {
+        val root = Files.createDirectories(dataPath.resolve("invalid-confirmation"))
+        val seed = Config(root, MountMenuConfiguration.RESOURCE)
+        seed.setInt("menus.layouts.mount-confirm.elements.accept.slot", 11)
         seed.saveStrict()
-
-        val first = MountMenuConfiguration.load(menuRoot, transferSlot = 38)
-        first.catalog.layouts.keys.any { it.value == "contracts-detail" } shouldBe false
-
-        val cached = ConfigManager.of(menuRoot, MountMenuConfiguration.RESOURCE)
-        assertHostMenuAndMigration(cached)
-        ConfigManager.reloadAll()
-
-        val second = MountMenuConfiguration.load(menuRoot, transferSlot = 38)
-        second.catalog.layouts.keys.any { it.value == "contracts-detail" } shouldBe false
-        assertHostMenuAndMigration(ConfigManager.of(menuRoot, MountMenuConfiguration.RESOURCE))
-        assertHostMenuAndMigration(Config(menuRoot, MountMenuConfiguration.RESOURCE))
-    }
-
-    private fun assertHostMenuAndMigration(config: Config) {
-        config.intOrNull("menus.layouts.contracts-detail.rows") shouldBe 3
-        config.stringOrNull("menus.layouts.contracts-detail.elements.deposit.template") shouldBe "operator-contract-button"
-        config.stringOrNull("menus.templates.operator-contract-button.name") shouldBe "Operator deposit button"
-
-        config.intOrNull("menus.layouts.mount-detail.elements.settings.slot") shouldBe 21
-        config.intOrNull("menus.layouts.mount-detail.elements.glow.slot") shouldBe null
-        config.intOrNull("menus.layouts.mount-tuning.rows") shouldBe 6
-        config.intOrNull("menus.layouts.mount-tuning.elements.back.slot") shouldBe 45
-        config.intOrNull("menus.layouts.mount-tuning.elements.rider-view.slot") shouldBe 49
+        val host = root.resolve(MountMenuConfiguration.RESOURCE)
+        val before = Files.readString(host)
+        val failure = assertThrows(MenuValidationException::class.java) { MountMenuConfiguration.load(root) }
+        failure.issues.any { it.code == MenuValidationCode.SLOT_COLLISION && it.menu == "mount-confirm" } shouldBe true
+        Files.readString(host) shouldBe before
     }
 }

@@ -9,7 +9,6 @@ import ru.arc.core.BukkitTaskScheduler
 import ru.arc.paper.menu.PaperMenuRuntime
 import ru.arc.paper.testing.MockBukkitTestRuntime
 import ru.arc.mounts.MountMenuConfiguration
-import ru.arc.mounts.MountTransferConfig
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -29,11 +28,10 @@ abstract class TestBase {
         plugin = paper.createSimplePlugin("ArcMountsTests")
         dataPath = plugin.dataFolder.toPath()
         Files.createDirectories(dataPath)
-        val transfers = MountTransferConfig.load(dataPath)
         menuRuntime = PaperMenuRuntime(
             plugin,
             BukkitTaskScheduler(plugin),
-            MountMenuConfiguration.load(dataPath, transfers.detailSlot),
+            MountMenuConfiguration.load(dataPath),
         )
     }
 

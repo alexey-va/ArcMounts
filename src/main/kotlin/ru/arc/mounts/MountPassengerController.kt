@@ -24,7 +24,6 @@ import org.bukkit.event.player.PlayerQuitEvent
 import org.bukkit.event.player.PlayerTeleportEvent
 import org.bukkit.inventory.EquipmentSlot
 import org.bukkit.plugin.java.JavaPlugin
-import ru.arc.util.TextUtils
 import org.bukkit.persistence.PersistentDataType
 import org.bukkit.potion.PotionEffect
 import org.bukkit.potion.PotionEffectType
@@ -229,7 +228,7 @@ internal class MountPassengerController(
             })
         }
         extinguishRiderFire(player, ride.fireProtected)
-        tell(player, "passenger-boarded", "<green>Вы заняли пассажирское место. <gray>Shift — спешиться; управляет всадник.")
+        tell(player, "passenger-boarded", "<green>Вы заняли пассажирское место. <gray><shift> — спешиться.")
     }
 
     /** Native mounting and other plugins must not bypass the configured capacity or replace the driver. */
@@ -409,7 +408,7 @@ internal class MountPassengerController(
     }
 
     private fun tell(player: Player, key: String, fallback: String) {
-        player.sendMessage(TextUtils.mm(configProvider().message(key, fallback), true))
+        player.sendMessage(mountText(configProvider().message(key, fallback)))
     }
 
     private companion object {

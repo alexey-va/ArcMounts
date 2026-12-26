@@ -16,7 +16,6 @@ import org.bukkit.inventory.ItemFlag
 import org.bukkit.inventory.ItemStack
 import org.bukkit.persistence.PersistentDataType
 import org.bukkit.plugin.java.JavaPlugin
-import ru.arc.util.TextUtils
 
 enum class MountWhistleGiveOutcome {
     GIVEN,
@@ -102,8 +101,9 @@ class MountQuickSummonController(
                 meta.displayName(component("<#ffacd5><bold>Свисток маунта"))
                 meta.lore(
                     listOf(
-                        component("<#8c8c8c>ПКМ — призвать любимого маунта"),
-                        component("<#8c8c8c>Выбор меняется в меню /mount"),
+                        component("<#b8b8b8>Выберите любимого маунта в /mount."),
+                        Component.empty(),
+                        component("<rmb><#e6fff3> — призвать любимого маунта"),
                     ),
                 )
                 meta.addItemFlags(ItemFlag.HIDE_ATTRIBUTES, ItemFlag.HIDE_ADDITIONAL_TOOLTIP)
@@ -117,7 +117,7 @@ class MountQuickSummonController(
     fun isWhistle(stack: ItemStack?): Boolean =
         stack?.itemMeta?.persistentDataContainer?.get(whistleKey, PersistentDataType.BYTE) == 1.toByte()
 
-    private fun component(text: String): Component = TextUtils.mm(text, true)
+    private fun component(text: String): Component = mountText(text)
 
     private companion object {
         const val USE_PERMISSION = "arc.mounts.use"

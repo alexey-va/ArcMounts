@@ -108,7 +108,7 @@ data class MountTuningDefinition(
         walkingStepHeightsHundredths.filter { it <= maximumStepHeightHundredths(level) }
 
     fun stepHeightHundredths(level: Int, selected: Int?): Int =
-        resolveSelection(selected, availableStepHeightsHundredths(level))
+        resolveSelection(selected ?: 110, availableStepHeightsHundredths(level))
 
     fun stepHeight(level: Int, selected: Int?): Double = stepHeightHundredths(level, selected) / 100.0
 
@@ -438,6 +438,7 @@ data class MountDefinition(
     val control: MountControl = MountControl.VEHICLE,
     val visualEntityType: String? = null,
     val glowCurrency: String = currency,
+    val iconModelData: Int? = null,
 ) {
     init {
         require(validId(id)) { "Invalid mount id: $id" }
@@ -463,6 +464,7 @@ data class MountDefinition(
             "Mount '$id' passenger-seats must be between 0 and ${passengerSeatLimit(entityType)} for $entityType"
         }
         require(iconMaterial.isNotBlank()) { "Mount '$id' icon material is blank" }
+        require(iconModelData == null || iconModelData > 0) { "Mount '$id' icon model data must be positive" }
         require(displayName.isNotBlank()) { "Mount '$id' display name is blank" }
         require(displayName.length <= 64) { "Mount '$id' display name is too long" }
         require(description.size <= 6 && description.all { it.length <= 120 }) { "Mount '$id' description is invalid" }
@@ -856,44 +858,41 @@ object MountMotion {
         }
         val targetSpeed = targetVelocity.length
         val targetDirection = targetVelocity.normalized()
-        if (timing.accelerationTime.isZero && timing.decelerationTime.isZero && timing.turnTime.isZero) {
-            return MountMotionState(targetDirection, targetSpeed)
-        }
         val currentDirection = current.direction.normalized()
         val reversing =
             current.speed > MOTION_EPSILON &&
                 targetSpeed > MOTION_EPSILON &&
                 currentDirection.dot(targetDirection) <= REVERSE_DOT_THRESHOLD
-        if (reversing) {
+        if (reversing && !timing.decelerationTime.isZero) {
             val speedFactor = responseFactor(timing.decelerationTime, handlingMultiplier)
             val nextSpeed = current.speed * (1.0 - speedFactor)
             val reverseThreshold = (targetSpeed * RESPONSE_REMAINDER).coerceIn(MOTION_EPSILON, STOP_SPEED_THRESHOLD)
             return if (nextSpeed <= reverseThreshold) {
-                MountMotionState(direction = targetDirection, speed = 0.0)
+                MountMotionState()
             } else {
                 MountMotionState(direction = currentDirection, speed = nextSpeed)
             }
         }
-        val speedDuration = if (targetSpeed > current.speed) timing.accelerationTime else timing.decelerationTime
-        val speedFactor = responseFactor(speedDuration, handlingMultiplier)
-        val smoothedSpeed = current.speed + (targetSpeed - current.speed) * speedFactor
-        val nextSpeed = if (targetSpeed <= MOTION_EPSILON && smoothedSpeed <= STOP_SPEED_THRESHOLD) 0.0 else smoothedSpeed
-        val nextDirection =
-            if (current.speed <= MOTION_EPSILON || current.direction.length <= MOTION_EPSILON) {
-                targetDirection
-            } else if (targetSpeed <= MOTION_EPSILON) {
-                currentDirection
-            } else {
-                val turnFactor = responseFactor(timing.turnTime, handlingMultiplier)
-                (currentDirection * (1.0 - turnFactor) + targetDirection * turnFactor).normalized()
-            }
-        return MountMotionState(nextDirection, nextSpeed)
+        // Instant braking leaves the whole tick for acceleration in the new direction.
+        val startSpeed = if (reversing) 0.0 else current.speed
+        val duration = if (targetSpeed > startSpeed) timing.accelerationTime else timing.decelerationTime
+        if (duration.isZero) return MountMotionState(targetDirection, targetSpeed)
+        val speed = startSpeed + (targetSpeed - startSpeed) * responseFactor(duration, handlingMultiplier)
+        if (targetSpeed > MOTION_EPSILON) return MountMotionState(targetDirection, speed)
+        return if (speed <= STOP_SPEED_THRESHOLD) MountMotionState() else MountMotionState(currentDirection, speed)
     }
 
-    fun facingYaw(motion: MotionVector, fallback: Float): Float {
-        if (abs(motion.x) < 1.0e-6 && abs(motion.z) < 1.0e-6) return fallback
-        return Math.toDegrees(kotlin.math.atan2(-motion.x, motion.z)).toFloat()
+    /** A quarter turn takes turnTime at normal handling. Steering never waits for the body. */
+    fun facingYaw(motion: MotionVector, current: Float, turnTime: Duration, handlingMultiplier: Double): Float {
+        if (abs(motion.x) < 1.0e-6 && abs(motion.z) < 1.0e-6) return current
+        val target = Math.toDegrees(kotlin.math.atan2(-motion.x, motion.z))
+        if (turnTime.isZero) return target.toFloat()
+        val delta = wrapYaw(target - current)
+        val maxTurn = 90.0 * handlingMultiplier * TICK_NANOS / turnTime.toNanos()
+        return wrapYaw(current + delta.coerceIn(-maxTurn, maxTurn)).toFloat()
     }
+
+    private fun wrapYaw(angle: Double): Double = (angle + 180.0).mod(360.0) - 180.0
 
     fun airborneTarget(
         pitchDegrees: Float,
@@ -906,18 +905,19 @@ object MountMotion {
     ): MotionVector {
         require(maximumSpeed >= 0.0 && maximumSpeed.isFinite()) { "Maximum speed must be finite and non-negative" }
         val verticalLimit = min(maximumSpeed * verticalSpeedRatio, maximumVerticalSpeed)
-        val manualVertical = (if (input.jump) 1.0 else 0.0) - (if (input.sneak) 1.0 else 0.0)
-        val pitchRadians = Math.toRadians(pitchDegrees.toDouble())
-        val pitchVertical = -sin(pitchRadians) * input.forwardAxis * maximumSpeed * pitchInfluence
-        val vertical = (manualVertical * verticalLimit + pitchVertical).coerceIn(-verticalLimit, verticalLimit)
+        val vertical = when {
+            input.jump && input.sneak -> 0.0
+            input.jump -> verticalLimit
+            input.sneak -> -verticalLimit
+            else -> (-sin(Math.toRadians(pitchDegrees.toDouble())) * input.forwardAxis * maximumSpeed * pitchInfluence)
+                .coerceIn(-verticalLimit, verticalLimit)
+        }
         val raw = MotionVector(planar.x * maximumSpeed, vertical, planar.z * maximumSpeed)
         return if (raw.length > maximumSpeed && maximumSpeed > 0.0) raw.normalized() * maximumSpeed else raw
     }
 
     private fun responseFactor(duration: Duration, handlingMultiplier: Double): Double {
-        if (duration.isZero) return 1.0
         val ticks = duration.toNanos() / TICK_NANOS.toDouble()
-        if (ticks <= 0.0) return 1.0
         return 1.0 - RESPONSE_REMAINDER.pow(handlingMultiplier / ticks)
     }
 

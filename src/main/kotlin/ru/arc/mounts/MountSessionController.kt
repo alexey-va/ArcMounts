@@ -48,7 +48,6 @@ import org.bukkit.util.BoundingBox
 import ru.arc.core.ScheduledTask
 import ru.arc.core.TaskScheduler
 import ru.arc.util.Logging.warn
-import ru.arc.util.TextUtils
 import java.util.UUID
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
@@ -96,6 +95,7 @@ private data class MountSession(
     var settings: MountRuntimeSettings,
     val expiresAtMillis: Long,
     val sneakGesture: DoubleSneakGesture,
+    var bodyYaw: Float,
     val visualEntityId: UUID? = null,
     var input: MountInputState = MountInputState(),
     var allowDismount: Boolean = false,
@@ -322,6 +322,7 @@ class MountSessionController internal constructor(
                     settings = settings,
                     expiresAtMillis = System.currentTimeMillis() + durationMillis.coerceAtLeast(1L),
                     sneakGesture = DoubleSneakGesture(config.doubleSneakWindow.toMillis()),
+                    bodyYaw = spawned.yaw,
                     visualEntityId = visualEntity?.uniqueId,
                     previousBoundingBox = spawned.boundingBox.clone(),
                 )
@@ -353,23 +354,23 @@ class MountSessionController internal constructor(
                 when {
                     definition.control == MountControl.PLAYER_FLIGHT ->
                         "player-flight-controls" to
-                            "<gray>WASD — полёт, Space — вверх, Shift — вниз, двойной Shift — завершить"
+                            "<gray>WASD — полёт, <space> — вверх, <shift> — вниз, двойной <shift> — завершить"
                     definition.control == MountControl.NATIVE_FLIGHT ->
                         "native-flight-controls" to
-                            "<gray>WASD — полёт по взгляду, Space — вверх, двойной Shift — спешиться"
+                            "<gray>WASD — полёт по взгляду, <space> — вверх, двойной <shift> — спешиться"
                     spawned is Camel ->
                         "camel-controls" to
-                            "<gray>WASD — движение, удерживайте Space и отпустите — рывок, двойной Shift — спешиться"
+                            "<gray>WASD — движение, удерживайте <space> и отпустите — рывок, двойной <shift> — спешиться"
                     spawned is Horse ->
                         "horse-controls" to
-                            "<gray>WASD — движение, удерживайте Space и отпустите — прыжок, двойной Shift — спешиться"
+                            "<gray>WASD — движение, удерживайте <space> и отпустите — прыжок, двойной <shift> — спешиться"
                     definition.movement == MountMovement.WALKING ->
-                        "ground-controls" to "<gray>WASD — движение, Space — прыжок, двойной Shift — спешиться"
+                        "ground-controls" to "<gray>WASD — движение, <space> — прыжок, двойной <shift> — спешиться"
                     else ->
                         "flight-controls" to
-                            "<gray>WASD — движение, Space — вверх, Shift — вниз, двойной Shift — спешиться"
+                            "<gray>WASD — движение, <space> — вверх, <shift> — вниз, двойной <shift> — спешиться"
                 }
-            player.sendActionBar(TextUtils.mm(config.message(controlsKey, controlsFallback), true))
+            player.sendActionBar(mountText(config.message(controlsKey, controlsFallback)))
             recordProductOutcome(player, spawned.uniqueId.toString())
             recordActivity(
                 player.uniqueId,
@@ -478,11 +479,11 @@ class MountSessionController internal constructor(
                     val (messageKey, fallback) =
                         if (session.definition.movement == MountMovement.WALKING ||
                             session.definition.control == MountControl.NATIVE_FLIGHT) {
-                            "dismount-hint" to "<yellow>Ещё раз Shift — спешиться"
+                            "dismount-hint" to "<yellow>Ещё раз <shift> — спешиться"
                         } else {
-                            "descending" to "<aqua>Снижение… <gray>двойной Shift — спешиться"
+                            "descending" to "<aqua>Снижение… <gray>двойной <shift> — спешиться"
                         }
-                    event.player.sendActionBar(TextUtils.mm(config.message(messageKey, fallback), true))
+                    event.player.sendActionBar(mountText(config.message(messageKey, fallback)))
                 }
             }
             SneakGestureResult.NONE -> Unit
@@ -647,7 +648,9 @@ class MountSessionController internal constructor(
                     entity.isInWater || entity.location.block.type == org.bukkit.Material.BUBBLE_COLUMN,
                     entity.location.block.isLiquid,
                 )
-            if (inWater) {
+            if (inWater && session.leftWaterAtMillis != null) {
+                // The ballistic arc ends at the surface. Start fresh even when the last air tick was a fall.
+                session.motionState = MountMotionState()
                 session.leftWaterAtMillis = null
                 session.aquaticAirPosition = null
             }
@@ -770,10 +773,6 @@ class MountSessionController internal constructor(
     private fun move(player: Player, entity: LivingEntity, session: MountSession, nowMillis: Long, inWater: Boolean): Double {
         val config = configProvider()
         val maximumSpeed = maximumSpeed(session, nowMillis)
-        if (session.definition.movement == MountMovement.SWIMMING && !inWater) {
-            moveOutsideWater(entity, session, nowMillis, config.maximumSpeedBlocksPerTick, config.maximumVerticalSpeed)
-            return maximumSpeed
-        }
         if (session.definition.control == MountControl.NATIVE_FLIGHT) {
             configureNativeHappyGhastMotion(entity as HappyGhast, maximumSpeed)
             val velocity = entity.velocity
@@ -783,35 +782,22 @@ class MountSessionController internal constructor(
             entity.fallDistance = 0.0f
             return maximumSpeed
         }
-        val planar = MountMotion.planarDirection(player.location.yaw, session.input)
         val timing = session.definition.motion.resolve(config.motionTiming)
-        val nativeHorse = nativeWalkingHorse(entity, session.definition.movement)
-        if (nativeHorse != null) {
-            // Saddled horses and camels are client-controlled. Velocity packets fight
-            // their predicted gravity and charged jump/dash, so only tune attributes.
-            session.motionState =
-                MountMotion.advance(
-                    current = session.motionState,
-                    targetVelocity = planar * maximumSpeed,
-                    timing = timing,
-                    handlingMultiplier = session.settings.handlingMultiplier,
-                )
-            configureNativeHorseMotion(
-                horse = nativeHorse,
-                maximumSpeedBlocksPerTick = session.motionState.speed,
-                jumpVelocity = walkingJumpVelocity(config.jumpVelocity, session.definition.abilities),
-                stepHeight = session.settings.walkingStepHeight,
-            )
-            entity.fallDistance = 0.0f
+        if (session.definition.movement == MountMovement.SWIMMING && !inWater) {
+            val velocity = outsideWaterVelocity(entity, session, nowMillis, config.maximumSpeedBlocksPerTick, config.maximumVerticalSpeed)
+            session.motionState = MountMotionState(velocity.normalized(), velocity.length)
+            applyVehicleMotion(entity, session, velocity, timing)
             return maximumSpeed
         }
+        val look = player.location
+        val planar = MountMotion.planarDirection(look.yaw, session.input)
         val target =
             when (session.definition.movement) {
                 MountMovement.WALKING -> planar * maximumSpeed
                 MountMovement.FLYING,
                 MountMovement.SWIMMING,
                 -> MountMotion.airborneTarget(
-                    pitchDegrees = player.location.pitch,
+                    pitchDegrees = look.pitch,
                     input = session.input,
                     planar = planar,
                     maximumSpeed = maximumSpeed,
@@ -827,35 +813,53 @@ class MountSessionController internal constructor(
                 timing = timing,
                 handlingMultiplier = session.settings.handlingMultiplier,
             )
+        val nativeHorse = nativeWalkingHorse(entity, session.definition.movement)
+        if (nativeHorse != null) {
+            // Saddled horses and camels are client-controlled. Velocity packets fight
+            // their predicted gravity and charged jump/dash, so only tune attributes.
+            configureNativeHorseMotion(
+                horse = nativeHorse,
+                maximumSpeedBlocksPerTick = session.motionState.speed,
+                jumpVelocity = walkingJumpVelocity(config.jumpVelocity, session.definition.abilities),
+                stepHeight = session.settings.walkingStepHeight,
+            )
+            entity.fallDistance = 0.0f
+            return maximumSpeed
+        }
         val controlledVelocity = session.motionState.velocity
-        val currentVertical = entity.velocity.y
         val velocity =
             if (session.definition.movement == MountMovement.WALKING) {
                 val vertical =
                     if (session.input.jump && entity.isOnGround) {
                         walkingJumpVelocity(config.jumpVelocity, session.definition.abilities)
                     } else {
-                        currentVertical
+                        entity.velocity.y
                     }
                 MotionVector(controlledVelocity.x, vertical, controlledVelocity.z)
             } else {
-                controlledVelocity
+                // A custom braking time can carry horizontal speed into a vertical turn.
+                controlledVelocity.copy(y = controlledVelocity.y.coerceIn(-config.maximumVerticalSpeed, config.maximumVerticalSpeed))
             }
 
-        entity.velocity = constrainPhasingVelocity(entity, velocity).toBukkit()
-        entity.fallDistance = 0.0f
-        val targetYaw = MountMotion.facingYaw(controlledVelocity, entity.yaw)
-        entity.setRotation(targetYaw, 0.0f)
+        applyVehicleMotion(entity, session, velocity, timing)
         return maximumSpeed
     }
 
-    private fun moveOutsideWater(
+    private fun applyVehicleMotion(entity: LivingEntity, session: MountSession, velocity: MotionVector, timing: MountMotionTiming) {
+        entity.velocity = constrainPhasingVelocity(entity, velocity).toBukkit()
+        entity.fallDistance = 0.0f
+        session.bodyYaw = MountMotion.facingYaw(velocity, session.bodyYaw, timing.turnTime, session.settings.handlingMultiplier)
+        entity.setRotation(session.bodyYaw, 0.0f)
+        entity.bodyYaw = session.bodyYaw
+    }
+
+    private fun outsideWaterVelocity(
         entity: LivingEntity,
         session: MountSession,
         nowMillis: Long,
         speedLimit: Double,
         verticalLimit: Double,
-    ) {
+    ): MotionVector {
         val position = entity.location.toVector()
         val previous = session.motionState.velocity
         val previousPosition = session.aquaticAirPosition
@@ -882,11 +886,8 @@ class MountSessionController internal constructor(
         }.let { it.copy(y = it.y.coerceIn(-verticalLimit, verticalLimit)) }
             .let { if (it.length > speedLimit) it.normalized() * speedLimit else it }
         // Keep native gravity disabled: this one curve avoids species-specific drag and double gravity.
-        entity.velocity = constrainPhasingVelocity(entity, velocity).toBukkit()
-        entity.fallDistance = 0.0f
-        entity.setRotation(MountMotion.facingYaw(velocity, entity.yaw), 0.0f)
-        session.motionState = MountMotionState(velocity.normalized(), velocity.length)
         session.aquaticAirPosition = position
+        return velocity
     }
 
     private fun emitTrail(entity: LivingEntity, session: MountSession) {

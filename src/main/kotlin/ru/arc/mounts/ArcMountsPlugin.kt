@@ -83,9 +83,8 @@ open class ArcMountsPlugin : JavaPlugin(), ArcMountService {
         ready.getNow(null)
         hostRedisAvailable = host.sharedRedisAvailable()
         val dataPath = host.dataPath()
-        val transfer = MountTransferConfig.load(dataPath)
         val preparedMenus = MountMenuConfiguration.prepare(dataPath)
-        val menus = local.own(PaperMenuRuntime(this, scheduler, MountMenuConfiguration.parse(preparedMenus, transfer.detailSlot)))
+        val menus = local.own(PaperMenuRuntime(this, scheduler, MountMenuConfiguration.parse(preparedMenus)))
         val loaded = MountModule(
             plugin = this,
             hostConfiguration = host,

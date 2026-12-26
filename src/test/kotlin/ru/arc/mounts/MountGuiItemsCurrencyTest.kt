@@ -3,9 +3,16 @@ package ru.arc.mounts
 import io.kotest.matchers.shouldBe
 import io.mockk.every
 import io.mockk.mockk
+import net.kyori.adventure.text.Component
+import net.kyori.adventure.text.TextComponent
+import net.kyori.adventure.text.TranslatableComponent
+import net.kyori.adventure.text.format.NamedTextColor
+import net.kyori.adventure.text.format.Style
+import net.kyori.adventure.text.format.TextDecoration
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer
 import org.junit.jupiter.api.Test
 import ru.arc.TestBase
+import ru.arc.menu.MenuId
 import java.nio.file.Files
 
 class MountGuiItemsCurrencyTest : TestBase() {
@@ -43,13 +50,13 @@ class MountGuiItemsCurrencyTest : TestBase() {
             "<color:#8c8c8c>Цена: <color:#ffacd5><price> <currency>"
         config.guiText("currencies.tokens", "<missing>") shouldBe "<color:#ffacd5>жетонов"
         config.guiText("list.mount-upgrades-level-footer", "") shouldBe
-            "<color:#92bed8>ЛКМ<color:#e6fff3> — повышение уровня"
-        config.guiText("list.mount-upgrades-ability-footer", "") shouldBe
-            "<color:#ff9f0f>ПКМ<color:#e6fff3> — покупка улучшений"
+            "<lmb><color:#e6fff3> — повысить уровень"
+        config.guiText("list.configure-footer", "") shouldBe
+            "<rmb><color:#e6fff3> — настроить"
     }
 
     @Test
-    fun `passenger mounts show capacity and the boarding action in list and detail lore`() {
+    fun `passenger capacity appears once and boarding belongs only on the detail card`() {
         val config = bundledMountConfigForCurrency()
         val mount = checkNotNull(config.catalog()["happy_ghast"])
         val items = MountGuiItems({ config }, mockk(relaxed = true))
@@ -62,10 +69,63 @@ class MountGuiItemsCurrencyTest : TestBase() {
             checkNotNull(items.mountIcon(mount, profile, detailed = true).itemMeta?.lore())
                 .map(PlainTextComponentSerializer.plainText()::serialize)
 
-        listLore.any { "Пассажирские места: 2" in it } shouldBe true
-        listLore.any { "ПКМ по маунту — сесть пассажиром" in it } shouldBe true
+        listLore.count { "Пассажирские места: 2" in it } shouldBe 1
+        listLore.none { "сесть пассажиром" in it } shouldBe true
         detailLore.any { "Особенность: Пассажирские места: 2" in it } shouldBe true
         detailLore.any { "ПКМ по маунту — сесть пассажиром" in it } shouldBe true
+    }
+
+    @Test
+    fun `collection actions carry white glyphs in the pack and readable text without the pack`() {
+        val config = bundledMountConfigForCurrency()
+        val mount = checkNotNull(config.catalog()["fox"])
+        val items = MountGuiItems({ config }, mockk(relaxed = true))
+        val profile = MountProfile(2, false, false)
+        val icon = items.mountIcon(mount, profile, favorite = true)
+        val lore = checkNotNull(icon.itemMeta.lore())
+        val plain = PlainTextComponentSerializer.plainText()
+        plain.serialize(checkNotNull(icon.itemMeta.displayName())).startsWith("★ ") shouldBe true
+        lore.takeLast(2).map(plain::serialize) shouldBe listOf("ЛКМ — призвать", "ПКМ — настроить")
+        val actions = lore.flatMap { it.controls() }
+        actions.map { it.key() } shouldBe listOf("arc.ui.control.lmb", "arc.ui.control.rmb")
+        actions.map { control ->
+            val glyph = control.arguments().single().asComponent() as TextComponent
+            glyph.font() shouldBe Style.DEFAULT_FONT
+            glyph.color() shouldBe NamedTextColor.WHITE
+            glyph.decoration(TextDecoration.ITALIC) shouldBe TextDecoration.State.FALSE
+            glyph.decoration(TextDecoration.BOLD) shouldBe TextDecoration.State.FALSE
+            glyph.content()
+        } shouldBe listOf("\uE53B", "\uE53C")
+        mountText("<space> / <shift>").controls().map { it.key() } shouldBe listOf("arc.ui.control.space", "arc.ui.control.shift")
+        mountText("Shift /mount admin summon Space").controls() shouldBe emptyList()
+        val locked = items.mountIcon(mount, profile.copy(level = 0))
+        checkNotNull(locked.itemMeta.lore()).flatMap { it.controls() } shouldBe emptyList()
+    }
+
+    private fun Component.controls(): List<TranslatableComponent> =
+        listOfNotNull(this as? TranslatableComponent) + children().flatMap { it.controls() }
+
+    @Test
+    fun `each panel selects the right bitmap and preserves the title without a pack`() {
+        val items = MountGuiItems({ mockk() }, mockk(relaxed = true))
+        val label = "<#20252b>Мои маунты"
+        fun checkTitle(id: MenuId, point: Char) {
+            val title = items.menuTitle(id, label) as TranslatableComponent
+            title.key() shouldBe "arc.ui.mounts.panel"
+            title.fallback() shouldBe "%s"
+            title.arguments().first().asComponent() shouldBe mountText(label)
+            val decorated = title.arguments().last().asComponent()
+            val panel = decorated.children().first() as TextComponent
+            panel.font().toString() shouldBe "arc:mounts"
+            panel.content() shouldBe "\uE130$point\uE131"
+            decorated.children().last() shouldBe mountText(label)
+        }
+        for (rows in 2..6) {
+            checkTitle(MountMenuConfiguration.listLayoutId(rows, false), '\uE130' + rows)
+            checkTitle(MountMenuConfiguration.listLayoutId(rows, true), '\uE130' + rows)
+        }
+        checkTitle(MenuId.of("mount-detail"), '\uE137')
+        items.menuTitle(MenuId.of("mount-confirm"), label) shouldBe mountText(label)
     }
 
     @Test

@@ -109,7 +109,7 @@ internal class MountModule(
                 ).also { storageResources += it }
             }.onFailure { warn("Mount transfers unavailable: {}", it.javaClass.simpleName) }
         }
-        menuRuntime.replace(MountMenuConfiguration.parse(menus, transfer.detailSlot))
+        menuRuntime.replace(MountMenuConfiguration.parse(menus))
         start(Prepared(config, catalog, transfer, policy, journal, redis, ledger, transfers))
     }
 

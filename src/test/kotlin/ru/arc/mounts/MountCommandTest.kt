@@ -139,7 +139,7 @@ class MountCommandTest : StringSpec({
                 settings =
                     MountRuntimeSettings(
                         speed = mount.level(3).speed,
-                        walkingStepHeight = 4.0,
+                        walkingStepHeight = 1.1,
                         handlingMultiplier = mount.level(3).handlingMultiplier,
                         sprintMultiplier = mount.level(3).sprintMultiplier,
                         scaleMultiplier = mount.level(3).scaleMultiplier,
@@ -165,7 +165,7 @@ class MountCommandTest : StringSpec({
                 settings =
                     MountRuntimeSettings(
                         speed = 0.9,
-                        walkingStepHeight = 4.0,
+                        walkingStepHeight = 1.1,
                         handlingMultiplier = 1.28,
                         sprintMultiplier = 1.12,
                         scaleMultiplier = 1.0,

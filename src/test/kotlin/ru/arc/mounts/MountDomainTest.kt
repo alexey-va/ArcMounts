@@ -132,15 +132,16 @@ class MountDomainTest : StringSpec({
         ) shouldBe 65
     }
 
-    "level ceilings unlock step height while player tuning can stay below the maximum" {
+    "levelling up keeps the ordinary step unless the rider selects a taller one" {
         val tuning = MountTuningDefinition(listOf(50, 65, 80, 90, 100), listOf(110, 150, 200, 300, 400), listOf(110, 200, 400))
 
         tuning.speed(4.8, 65) shouldBe (3.12 plusOrMinus 1.0e-9)
         tuning.speedPercentage(null) shouldBe 100
-        tuning.stepHeight(1, null) shouldBeExactly 1.1
+        (1..3).forEach { level -> tuning.stepHeight(level, null) shouldBeExactly 1.1 }
         tuning.stepHeight(2, 150) shouldBeExactly 1.5
         tuning.stepHeight(2, 400) shouldBeExactly 2.0
-        tuning.stepHeight(3, null) shouldBeExactly 4.0
+        tuning.stepHeight(3, 200) shouldBeExactly 2.0
+        tuning.stepHeight(3, 400) shouldBeExactly 4.0
         tuning.stepHeight(3, 80) shouldBeExactly 1.1
     }
 
@@ -197,6 +198,21 @@ class MountDomainTest : StringSpec({
             state = MountMotion.advance(state, target, timing, handlingMultiplier = 0.9)
             state.velocity shouldBe target
         }
+        MountMotion.facingYaw(MotionVector(1.0, 0.0, 0.0), 30f, timing.turnTime, 0.9) shouldBe -90f
+    }
+
+    "zero braking stops immediately and reverses with the first acceleration step in the same tick" {
+        val timing = MountMotionTiming(Duration.ofMillis(250), Duration.ZERO, Duration.ofMillis(200))
+        val forward = MotionVector(0.0, 0.0, 1.0)
+        val start = MountMotion.advance(MountMotionState(), forward, timing, 1.0)
+        start.velocity.z shouldBe (0.45072 plusOrMinus 0.00001)
+        val faster = MountMotion.advance(MountMotionState(), forward, timing, 1.28)
+        (faster.speed > start.speed && faster.speed < 1.0) shouldBe true
+
+        val full = MountMotionState(forward, 1.0)
+        val reversed = MountMotion.advance(full, MotionVector(0.0, 0.0, -1.0), timing, 1.0)
+        reversed.velocity.z shouldBeExactly -start.speed
+        MountMotion.advance(reversed, MotionVector.ZERO, timing, 1.0).velocity shouldBe MotionVector.ZERO
     }
 
     "reversing brakes before accelerating in the opposite direction" {
@@ -219,20 +235,30 @@ class MountDomainTest : StringSpec({
         (state.speed < 0.5) shouldBe true
     }
 
-    "turn time bends the controlled direction without changing speed" {
-        val timing =
-            MountMotionTiming(
-                accelerationTime = Duration.ofMillis(900),
-                decelerationTime = Duration.ofMillis(350),
-                turnTime = Duration.ofMillis(200),
-            )
+    "steering responds in one tick while the body turns over four ticks independently of speed" {
+        val timing = MountMotionTiming(Duration.ofMillis(250), Duration.ZERO, Duration.ofMillis(200))
         val state = MountMotionState(direction = MotionVector(0.0, 0.0, 1.0), speed = 1.0)
+        val right = MotionVector(-1.0, 0.0, 0.0)
+        MountMotion.advance(state, right, timing, handlingMultiplier = 1.0).velocity shouldBe right
+        var yaw = 0f
+        for (expected in listOf(22.5f, 45f, 67.5f, 90f, 90f)) {
+            yaw = MountMotion.facingYaw(right, yaw, timing.turnTime, 1.0)
+            yaw shouldBe expected
+        }
+        MountMotion.facingYaw(right * 0.1, 0f, timing.turnTime, 1.0) shouldBe 22.5f
+        MountMotion.facingYaw(right, 0f, timing.turnTime, 1.28) shouldBe 28.8f
+    }
 
-        val turned = MountMotion.advance(state, MotionVector(1.0, 0.0, 0.0), timing, handlingMultiplier = 1.0)
-
-        turned.speed shouldBeExactly 1.0
-        (turned.direction.x > 0.0) shouldBe true
-        (turned.direction.z > 0.0) shouldBe true
+    "the body crosses the yaw seam by the shortest arc and holds still during vertical or idle movement" {
+        val turn = Duration.ofMillis(200)
+        val forward = MountInputState(forward = true)
+        val across = MountMotion.planarDirection(-145f, forward)
+        MountMotion.facingYaw(across, 170f, turn, 1.0) shouldBe -167.5f
+        MountMotion.facingYaw(across, -167.5f, turn, 1.0) shouldBe -145f
+        MountMotion.facingYaw(MountMotion.planarDirection(179f, forward), -179f, turn, 1.0) shouldBe 179f
+        MountMotion.facingYaw(MotionVector(0.0, 0.0, -1.0), 0f, turn, 1.0) shouldBe -22.5f
+        MountMotion.facingYaw(MotionVector.ZERO, 31f, turn, 1.0) shouldBe 31f
+        MountMotion.facingYaw(MotionVector(1.0e-8, 0.5, -1.0e-8), 31f, turn, 1.0) shouldBe 31f
     }
 
     "motion timing rejects negative or impractically slow responses" {
@@ -262,6 +288,22 @@ class MountDomainTest : StringSpec({
 
         (climbing.y > 0.0) shouldBe true
         (climbing.length <= 1.0 + 1.0e-9) shouldBe true
+    }
+
+    "manual vertical controls override steep pitch at the speed cap and cancel each other" {
+        val forward = MountInputState(forward = true)
+        val planar = MountMotion.planarDirection(0f, forward)
+        fun target(input: MountInputState, pitch: Float) =
+            MountMotion.airborneTarget(pitch, input, planar, 1.05, 0.75, 0.65, 0.65)
+
+        val up = target(forward.copy(jump = true), 90f)
+        val down = target(forward.copy(sneak = true), -90f)
+        (up.y > 0.0 && up.y <= 0.65) shouldBe true
+        down.y shouldBeExactly -up.y
+        up.length shouldBe (1.05 plusOrMinus 1.0e-9)
+        down.length shouldBe (1.05 plusOrMinus 1.0e-9)
+        target(forward.copy(jump = true, sneak = true), 90f).y shouldBeExactly 0.0
+        (target(forward, 90f).y < 0.0) shouldBe true
     }
 
     "double sneak requires two rising edges inside the window" {
