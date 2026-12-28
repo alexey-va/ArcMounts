@@ -622,6 +622,14 @@ class MountSessionController internal constructor(
     @EventHandler fun onDeath(event: PlayerDeathEvent) = remove(event.entity.uniqueId, MountRemovalReason.DIED)
     @EventHandler fun onWorldChange(event: PlayerChangedWorldEvent) = remove(event.player.uniqueId, MountRemovalReason.CHANGED_WORLD)
 
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    fun onMountedPositionSync(event: PlayerTeleportEvent) {
+        val session = sessionsByPlayer[event.player.uniqueId] ?: return
+        // Intave can reset a rider to their own position after a rejected dismount.
+        // Applying that teleport tries to dismount again and can pin the rider in place.
+        if (isMountedPositionSync(event, session.entityId)) event.isCancelled = true
+    }
+
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     fun onTeleport(event: PlayerTeleportEvent) {
         val session = sessionsByPlayer[event.player.uniqueId] ?: return
@@ -1347,6 +1355,10 @@ internal fun isRiderFireDamageCause(cause: EntityDamageEvent.DamageCause): Boole
 internal fun extinguishRiderFire(player: Player, fireProtected: Boolean) {
     if (fireProtected && player.fireTicks > 0) player.fireTicks = 0
 }
+
+internal fun isMountedPositionSync(event: PlayerTeleportEvent, mountId: UUID): Boolean =
+    event.cause == PlayerTeleportEvent.TeleportCause.PLUGIN &&
+        event.from == event.to && event.player.vehicle?.uniqueId == mountId
 
 internal fun shouldCancelUnauthorizedDismount(allowDismount: Boolean, cancellable: Boolean): Boolean =
     !allowDismount && cancellable

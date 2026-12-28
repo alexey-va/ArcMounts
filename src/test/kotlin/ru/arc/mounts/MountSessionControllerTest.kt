@@ -26,6 +26,7 @@ import org.bukkit.entity.Player
 import org.bukkit.entity.Vex
 import org.bukkit.event.entity.CreatureSpawnEvent
 import org.bukkit.event.entity.EntityDamageEvent
+import org.bukkit.event.player.PlayerTeleportEvent
 import org.bukkit.potion.PotionEffectType
 import org.bukkit.util.BoundingBox
 import java.util.UUID
@@ -260,6 +261,25 @@ class MountSessionControllerTest : StringSpec({
 
         verify(exactly = 1) { protectedRider.fireTicks = 0 }
         verify(exactly = 0) { ordinaryRider.fireTicks = any() }
+    }
+
+    "only a position sync on the current mount preserves the ride" {
+        val rider = mockk<Player>()
+        val mount = mockk<LivingEntity>()
+        val id = UUID.randomUUID()
+        every { mount.uniqueId } returns id
+        every { rider.vehicle } returns mount
+        val from = Location(mockk<World>(), 1.5, 65.0, -3.5)
+        val sync = PlayerTeleportEvent(rider, from, from.clone(), PlayerTeleportEvent.TeleportCause.PLUGIN)
+
+        isMountedPositionSync(sync, id) shouldBe true
+        isMountedPositionSync(sync, UUID.randomUUID()) shouldBe false
+        isMountedPositionSync(PlayerTeleportEvent(rider, from, from.clone(), PlayerTeleportEvent.TeleportCause.COMMAND), id) shouldBe false
+        sync.to = from.clone().add(0.01, 0.0, 0.0)
+        isMountedPositionSync(sync, id) shouldBe false
+        sync.to = from.clone()
+        every { rider.vehicle } returns null
+        isMountedPositionSync(sync, id) shouldBe false
     }
 
     "vanilla dismount is blocked until double sneak authorizes it" {
