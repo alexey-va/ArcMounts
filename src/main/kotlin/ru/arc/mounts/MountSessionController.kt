@@ -2,6 +2,8 @@ package ru.arc.mounts
 
 import io.papermc.paper.event.player.PlayerTrackEntityEvent
 import org.bukkit.Input
+import org.bukkit.Location
+import org.bukkit.SoundCategory
 import org.bukkit.NamespacedKey
 import org.bukkit.Particle
 import org.bukkit.Sound
@@ -46,6 +48,7 @@ import org.bukkit.potion.PotionEffectType
 import org.bukkit.util.Vector
 import org.bukkit.util.BoundingBox
 import ru.arc.core.ScheduledTask
+import ru.arc.paper.display.PaperPacketDisplays
 import ru.arc.core.TaskScheduler
 import ru.arc.util.Logging.warn
 import java.util.UUID
@@ -97,6 +100,7 @@ private data class MountSession(
     val sneakGesture: DoubleSneakGesture,
     var bodyYaw: Float,
     val visualEntityId: UUID? = null,
+    val road: RoadVehicleModel? = null,
     var input: MountInputState = MountInputState(),
     var allowDismount: Boolean = false,
     var stopping: Boolean = false,
@@ -132,6 +136,9 @@ class MountSessionController internal constructor(
     private val questProgress: MountQuestIntegration? = null,
     private val recordActivity: (UUID, String, String?, String?, Map<String, String>) -> Unit = { _, _, _, _, _ -> },
     private val dataPath: Path = plugin.dataFolder.toPath(),
+    private val roadDisplays: (() -> PaperPacketDisplays)? = null,
+    private val parking: RoadParking? = null,
+    private val refreshRoad: (Player, MountDefinition, MountRuntimeSettings) -> MountRuntimeSettings? = { _, _, _ -> null },
 ) : Listener {
     private val visualFlight = MountVisualFlight(plugin)
     private val sessionsByPlayer = ConcurrentHashMap<UUID, MountSession>()
@@ -163,6 +170,7 @@ class MountSessionController internal constructor(
         sessionsByPlayer.clear()
         playerByEntity.clear()
         pendingSpawnTokens.clear()
+        parking?.clear()
     }
 
     internal fun flushQuestProgress() {
@@ -181,6 +189,8 @@ class MountSessionController internal constructor(
     fun isRiding(playerId: UUID): Boolean = sessionsByPlayer.containsKey(playerId)
 
     fun activeSessionCount(): Int = sessionsByPlayer.size
+
+    internal fun parkedCount(): Int = parking?.size ?: 0
 
     /**
      * Returns a snapshot only while the controller still owns the session and the rider
@@ -238,7 +248,7 @@ class MountSessionController internal constructor(
                     entity.wouldCollideUsing(entity.boundingBox.clone())) {
                     error("Replacement mount appearance collides with the world")
                 }
-                appearanceEntity.isGlowing = settings.glow
+                if (session.road != null) session.road.setGlow(settings.glow) else appearanceEntity.isGlowing = settings.glow
                 if (session.definition.movement == MountMovement.WALKING) {
                     configureWalkingStepHeight(entity, settings.walkingStepHeight)
                 }
@@ -246,7 +256,7 @@ class MountSessionController internal constructor(
         if (!applied) {
             runCatching {
                 MountAppearanceApplicator.apply(appearanceEntity, previousAppearance)
-                appearanceEntity.isGlowing = previous.glow
+                if (session.road != null) session.road.setGlow(previous.glow) else appearanceEntity.isGlowing = previous.glow
                 if (session.definition.movement == MountMovement.WALKING) {
                     configureWalkingStepHeight(entity, previous.walkingStepHeight)
                 }
@@ -268,6 +278,10 @@ class MountSessionController internal constructor(
         definition: MountDefinition,
         settings: MountRuntimeSettings,
         durationMillis: Long,
+    ): MountSpawnResult = spawnAt(player, definition, settings, durationMillis, null)
+
+    private fun spawnAt(
+        player: Player, definition: MountDefinition, settings: MountRuntimeSettings, durationMillis: Long, parkedAt: Location?,
     ): MountSpawnResult {
         val config = configProvider()
         val now = System.currentTimeMillis()
@@ -275,7 +289,7 @@ class MountSessionController internal constructor(
         if (sessionsByPlayer.containsKey(player.uniqueId)) return MountSpawnResult.ALREADY_RIDING
         if (player.vehicle != null) return MountSpawnResult.ALREADY_IN_VEHICLE
         val lastSummon = lastSummonAt[player.uniqueId]
-        if (lastSummon != null && now - lastSummon < config.summonCooldown.toMillis()) return MountSpawnResult.COOLDOWN
+        if (parkedAt == null && lastSummon != null && now - lastSummon < config.summonCooldown.toMillis()) return MountSpawnResult.COOLDOWN
         if (config.allowedWorlds.isNotEmpty() && player.world.name.lowercase(java.util.Locale.ROOT) !in config.allowedWorlds) {
             return MountSpawnResult.WORLD_NOT_ALLOWED
         }
@@ -298,10 +312,20 @@ class MountSessionController internal constructor(
         val entityType = runCatching { org.bukkit.entity.EntityType.valueOf(definition.entityType) }.getOrNull()
             ?: return MountSpawnResult.INVALID_ENTITY
         if (!entityType.isAlive || !entityType.isSpawnable) return MountSpawnResult.INVALID_ENTITY
-        val spawned = spawnOwnedEntity(player, definition, entityType) ?: return MountSpawnResult.SPAWN_FAILED
+        if (parkedAt != null && (player.world != parkedAt.world || !parkedAt.world.isChunkLoaded(parkedAt.blockX shr 4, parkedAt.blockZ shr 4))) {
+            return MountSpawnResult.SPAWN_FAILED
+        }
+        val spawned = spawnOwnedEntity(player, definition, entityType, parkedAt) ?: return MountSpawnResult.SPAWN_FAILED
         var visualEntity: LivingEntity? = null
+        var road: RoadVehicleModel? = null
         return try {
             configureEntity(spawned, definition, settings, player)
+            val geometry = definition.roadVehicle?.let(::RoadGeometry)
+            if (geometry != null && !geometry.fits(spawned.location, spawned.yaw) ||
+                parkedAt != null && spawned.wouldCollideUsing(spawned.boundingBox.clone().expandDirectional(0.0, 1.8 - spawned.height, 0.0))) {
+                spawned.remove()
+                return MountSpawnResult.SPAWN_FAILED
+            }
             if (definition.control != MountControl.PLAYER_FLIGHT && !spawned.addPassenger(player)) {
                 spawned.remove()
                 return MountSpawnResult.SPAWN_FAILED
@@ -314,6 +338,11 @@ class MountSessionController internal constructor(
                 // Both links are native passengers; the body needs no following teleports.
                 check(spawned.addPassenger(body)) { "Unable to attach mount visual body" }
             }
+            if (geometry != null) {
+                road = RoadVehicleModel(
+                    checkNotNull(roadDisplays).invoke(), spawned, geometry, definition.appearance.scale, settings.glow,
+                )
+            }
             val session =
                 MountSession(
                     playerId = player.uniqueId,
@@ -324,6 +353,7 @@ class MountSessionController internal constructor(
                     sneakGesture = DoubleSneakGesture(config.doubleSneakWindow.toMillis()),
                     bodyYaw = spawned.yaw,
                     visualEntityId = visualEntity?.uniqueId,
+                    road = road,
                     previousBoundingBox = spawned.boundingBox.clone(),
                 )
             sessionsByPlayer[player.uniqueId] = session
@@ -348,10 +378,17 @@ class MountSessionController internal constructor(
             }
             lastSummonAt[player.uniqueId] = now
             onStateChanged()
-            player.world.spawnParticle(Particle.END_ROD, player.location, 10, 0.4, 0.4, 0.4, 0.01)
-            player.world.playSound(player.location, Sound.ENTITY_HORSE_SADDLE, 1.0f, 1.0f)
+            if (definition.roadVehicle != null) {
+                val at = spawned.location
+                player.world.playSound(at, "arc:mounts_${definition.id}_start", SoundCategory.NEUTRAL, .52f, 1f)
+            } else {
+                player.world.spawnParticle(Particle.END_ROD, player.location, 10, 0.4, 0.4, 0.4, 0.01)
+                player.world.playSound(player.location, Sound.ENTITY_HORSE_SADDLE, 1.0f, 1.0f)
+            }
             val (controlsKey, controlsFallback) =
                 when {
+                    definition.roadVehicle != null -> "road-controls" to
+                        "<white>W <gray>газ · <white>S <gray>назад · <white>A/D <gray>руль · <ctrl> <gray>ускорение · 2×<shift> <gray>выход"
                     definition.control == MountControl.PLAYER_FLIGHT ->
                         "player-flight-controls" to
                             "<gray>WASD — полёт, <space> — вверх, <shift> — вниз, двойной <shift> — завершить"
@@ -379,8 +416,10 @@ class MountSessionController internal constructor(
                 spawned.uniqueId.toString(),
                 mapOf("control" to definition.control.name, "movement" to definition.movement.name),
             )
+            parking?.remove(player.uniqueId)
             MountSpawnResult.SUCCESS
         } catch (failure: Throwable) {
+            road?.close()
             sessionsByPlayer.remove(player.uniqueId)
             playerByEntity.remove(spawned.uniqueId)
             passengers.closeRide(spawned.uniqueId)
@@ -397,7 +436,11 @@ class MountSessionController internal constructor(
     }
 
     fun remove(playerId: UUID, reason: MountRemovalReason) {
-        val session = sessionsByPlayer.remove(playerId) ?: return
+        val session = sessionsByPlayer.remove(playerId)
+        if (session == null) {
+            parking?.remove(playerId)
+            return
+        }
         if (session.stopping) return
         session.stopping = true
         session.questDistance.flush(System.currentTimeMillis())?.let { questProgress?.record(it) }
@@ -427,9 +470,25 @@ class MountSessionController internal constructor(
             }
             setAirborneMiningCompensation(player, airborneMiningModifier, enabled = false)
         }
+        val grounded = session.road != null && entity?.isOnGround == true
         runCatching { visualEntity?.remove() }
         runCatching { entity?.remove() }
-        if (effectLocation != null && effectLocation.world != null) {
+        if (session.road != null) {
+            val now = System.currentTimeMillis()
+            val until = minOf(session.expiresAtMillis, now + PARKING_MILLIS)
+            if (grounded && parking != null && player != null && player.isOnline && !player.isDead && effectLocation != null &&
+                player.world == effectLocation.world && until > now &&
+                (reason == MountRemovalReason.DOUBLE_SNEAK || reason == MountRemovalReason.DISMOUNTED)) {
+                effectLocation.yaw = session.bodyYaw
+                effectLocation.pitch = 0f
+                parking.park(player, session.definition, effectLocation, session.road, until) { driver ->
+                    val settings = refreshRoad(driver, session.definition, session.settings)
+                    val remaining = session.expiresAtMillis - System.currentTimeMillis()
+                    if (settings == null || remaining <= 0) MountSpawnResult.SPAWN_FAILED
+                    else spawnAt(driver, session.definition, settings, remaining, effectLocation)
+                }
+            } else session.road.close()
+        } else if (effectLocation != null && effectLocation.world != null) {
             effectLocation.world.spawnParticle(Particle.SOUL, effectLocation, 20, 0.6, 0.6, 0.6, 0.02)
             effectLocation.world.playSound(effectLocation, Sound.BLOCK_END_PORTAL_FRAME_FILL, 0.8f, 1.15f)
         }
@@ -646,6 +705,7 @@ class MountSessionController internal constructor(
     private fun tick() = tick(System.currentTimeMillis())
 
     private fun tick(now: Long) {
+        parking?.tick(now)
         sessionsByPlayer.values.toList().forEach { session ->
             val player = plugin.server.getPlayer(session.playerId)
             val entity = plugin.server.getEntity(session.entityId) as? LivingEntity
@@ -702,7 +762,7 @@ class MountSessionController internal constructor(
                         (it as? Mob)?.let(::maintainMountMobState)
                         it.setRotation(entity.location.yaw, 0f)
                     }
-                    updateRiderMountVisibility(player, appearanceEntity, session)
+                    if (session.road == null) updateRiderMountVisibility(player, appearanceEntity, session)
                     if (session.definition.control == MountControl.PLAYER_FLIGHT) {
                         updateMiningCompensation(player, session)
                         val updated = runCatching {
@@ -718,6 +778,15 @@ class MountSessionController internal constructor(
                             MotionVector(velocity.x, velocity.y, velocity.z).normalized(), velocity.length(),
                         )
                         emitTrail(entity, session)
+                        return@forEach
+                    }
+                    if (session.road != null) {
+                        try {
+                            driveRoad(entity, session, session.road, now)
+                        } catch (failure: Exception) {
+                            warn("Stopped road vehicle {}: {}", session.definition.id, failure.javaClass.simpleName)
+                            remove(session.playerId, MountRemovalReason.INVALID)
+                        }
                         return@forEach
                     }
                     val maximumSpeed = move(player, entity, session, now, inWater)
@@ -776,6 +845,21 @@ class MountSessionController internal constructor(
         )
         return (careBoostedSpeed * speedScale * sprint * abilitySpeed)
             .coerceAtMost(config.maximumSpeedBlocksPerTick)
+    }
+
+    private fun driveRoad(entity: LivingEntity, session: MountSession, road: RoadVehicleModel, now: Long) {
+        val timing = session.definition.motion.resolve(configProvider().motionTiming)
+        val desired = road.drive.advance(session.input, maximumSpeed(session, now), timing, session.settings.handlingMultiplier)
+        val here = entity.location
+        val speed = desired.forward * desired.speed
+        val blocked = desired.speed != 0.0 && !road.geometry.fits(here.clone().add(speed.x, 0.0, speed.z), desired.yaw)
+        val next = if (blocked) RoadDrive(road.drive.yaw, steering = desired.steering) else desired
+        road.move(here, next, session.input, session.ticks)
+        entity.velocity = if (blocked) Vector(0.0, entity.velocity.y, 0.0) else Vector(speed.x, entity.velocity.y, speed.z)
+        entity.fallDistance = 0f
+        session.bodyYaw = next.yaw
+        entity.setRotation(next.yaw, 0f)
+        entity.bodyYaw = next.yaw
     }
 
     private fun move(player: Player, entity: LivingEntity, session: MountSession, nowMillis: Long, inWater: Boolean): Double {
@@ -1110,7 +1194,11 @@ class MountSessionController internal constructor(
             MountAppearance(scale = 0.1, equipment = mapOf(MountEquipmentSlot.BODY to "WHITE_HARNESS"))
         } else definition.effectiveAppearance(settings.scaleMultiplier, settings.skin)
         MountAppearanceApplicator.apply(entity, appearance)
-        if (definition.visualEntityType != null && !visualBody) {
+        if (definition.roadVehicle != null) {
+            entity.isSilent = true
+            entity.isCollidable = false
+        }
+        if (definition.roadVehicle != null || (definition.visualEntityType != null && !visualBody)) {
             entity.isInvisible = true
             entity.isGlowing = false
         }
@@ -1121,10 +1209,11 @@ class MountSessionController internal constructor(
         player: Player,
         definition: MountDefinition,
         entityType: org.bukkit.entity.EntityType,
+        parkedAt: Location? = null,
     ): LivingEntity? {
         val spawnToken = UUID.randomUUID()
         pendingSpawnTokens.add(spawnToken)
-        val spawnLocation = player.location
+        val spawnLocation = parkedAt?.clone() ?: player.location
         if (definition.control == MountControl.PLAYER_FLIGHT) spawnLocation.add(0.0, player.height, 0.0)
         val entity = try {
             player.world.spawnEntity(spawnLocation, entityType, CreatureSpawnEvent.SpawnReason.CUSTOM) { spawned ->

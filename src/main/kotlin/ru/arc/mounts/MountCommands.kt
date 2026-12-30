@@ -190,7 +190,8 @@ class MountCommand(
                         glow = false,
                         abilityUpgrades = mount.abilities.upgrades,
                     ),
-                durationMillis = config().adminSessionDuration.toMillis(),
+                // Road vehicles have no merchant listing. Let an admin take a normal ride without granting ownership.
+                durationMillis = if (mount.roadVehicle != null) config().sessionDuration.toMillis() else config().adminSessionDuration.toMillis(),
             )
         if (result != MountSpawnResult.SUCCESS) {
             player.sendMessage(TextUtils.mm("<red>Не удалось призвать маунта: <white>${result.name.lowercase()}<red>.", true))
@@ -386,7 +387,12 @@ class MountCommand(
                 if (sender.isLocalMountConsole()) add("debug")
             }.matching(args[0])
         }
-        if (args.size == 2 && sender is Player && args[0].lowercase(Locale.ROOT) in listOf("view", "pack")) return catalog().all.map { it.id }.matching(args[1])
+        if (args.size == 2 && sender is Player) {
+            when (args[0].lowercase(Locale.ROOT)) {
+                "view" -> return catalog().all.map { it.id }.matching(args[1])
+                "pack" -> return catalog().all.filter { it.transferable }.map { it.id }.matching(args[1])
+            }
+        }
         if (!args[0].equals("admin", ignoreCase = true) || !sender.hasPermission(ADMIN_PERMISSION)) return emptyList()
         if (args.size == 2) return (listOf("grant-all", "revoke-all", "grant", "revoke", "help") +
             if (sender is Player) listOf("summon") else emptyList()).matching(args[1])

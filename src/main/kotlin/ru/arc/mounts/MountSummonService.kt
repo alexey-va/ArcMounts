@@ -98,26 +98,26 @@ class MountSummonService(
     }
 
     private fun subject(player: Player) = MountPermissionSubject(player.uniqueId, player.name, player::hasPermission)
+}
 
-    private fun runtimeSettings(
-        config: MountModuleConfig,
-        mount: MountDefinition,
-        profile: MountProfile,
-    ): MountRuntimeSettings {
-        val level = mount.level(profile.level)
-        val sizeMultiplier = mount.effectiveSizeOption(profile.selectedSizeId, profile.level, profile.ownedSizeIds)?.multiplier ?: 1.0
-        return MountRuntimeSettings(
-            speed = config.tuning.speed(level.speed, profile.selectedSpeedPercentage),
-            walkingStepHeight = config.tuning.stepHeight(profile.level, profile.selectedStepHeightHundredths),
-            handlingMultiplier = level.handlingMultiplier,
-            sprintMultiplier = level.sprintMultiplier,
-            scaleMultiplier = level.scaleMultiplier * sizeMultiplier,
-            skin = mount.skin(profile.activeSkinId),
-            glow = profile.glowEnabled,
-            abilityUpgrades = mount.abilities.upgrades.filter { profile.ownsAbility(it.id) },
-            riderViewAutoHide = mount.effectiveRiderViewAutoHide(profile),
-        )
-    }
+internal fun runtimeSettings(
+    config: MountModuleConfig,
+    mount: MountDefinition,
+    profile: MountProfile,
+): MountRuntimeSettings {
+    val level = mount.level(profile.level)
+    val sizeMultiplier = mount.effectiveSizeOption(profile.selectedSizeId, profile.level, profile.ownedSizeIds)?.multiplier ?: 1.0
+    return MountRuntimeSettings(
+        speed = config.tuning.speed(level.speed, profile.selectedSpeedPercentage),
+        walkingStepHeight = config.tuning.stepHeight(profile.level, profile.selectedStepHeightHundredths),
+        handlingMultiplier = level.handlingMultiplier,
+        sprintMultiplier = level.sprintMultiplier,
+        scaleMultiplier = level.scaleMultiplier * sizeMultiplier,
+        skin = mount.skin(profile.activeSkinId),
+        glow = profile.glowEnabled,
+        abilityUpgrades = mount.abilities.upgrades.filter { profile.ownsAbility(it.id) },
+        riderViewAutoHide = mount.effectiveRiderViewAutoHide(profile),
+    )
 }
 
 private fun MountSpawnResult.toSummonOutcome(): MountSummonOutcome =

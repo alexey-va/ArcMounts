@@ -5,6 +5,7 @@ import net.kyori.adventure.text.Component
 import net.kyori.adventure.text.format.NamedTextColor
 import net.kyori.adventure.text.format.ShadowColor
 import org.bukkit.Material
+import org.bukkit.NamespacedKey
 import org.bukkit.entity.Player
 import org.bukkit.inventory.ItemFlag
 import org.bukkit.inventory.ItemStack
@@ -79,7 +80,9 @@ internal class MountGuiItems(
         purpose: MountListPurpose = MountListPurpose.COLLECTION,
     ): ItemStack {
         val rarity = rarity(mount.rarity)
-        val typeValue = "${movementColor(mount.movement)}${movementName(mount.movement)}"
+        val vehicle = mount.roadVehicle
+        val typeValue = if (vehicle != null) copy("list.type-road", "<#92bed8>Наземный")
+            else "${movementColor(mount.movement)}${movementName(mount.movement)}"
         val skin = escape(skinName(mount, profile.activeSkinId))
         val commonValues =
             arrayOf(
@@ -108,7 +111,7 @@ internal class MountGuiItems(
                             MountListPurpose.UPGRADES ->
                                 add(copy("list.mount-upgrades-level-footer", "<lmb><#e6fff3> — открыть карточку"))
                             MountListPurpose.TRADE -> {
-                                add(copy("list.trade-footer", "<lmb><#e6fff3> — передать"))
+                                if (mount.transferable) add(copy("list.trade-footer", "<lmb><#e6fff3> — передать"))
                                 add(copy("list.configure-footer", "<rmb><#e6fff3> — настроить"))
                             }
                         }
@@ -173,7 +176,25 @@ internal class MountGuiItems(
                             )
                         addAll(stats.take(5))
                         if (mount.movement == MountMovement.WALKING) add(stats.getOrElse(5) { "" })
-                        add(stats.getOrElse(6) { "<#8c8c8c>Облик: <#e6fff3>$skin" })
+                        if (vehicle == null) {
+                            add(stats.getOrElse(6) { "<#8c8c8c>Облик: <#e6fff3>$skin" })
+                        } else {
+                            addAll(
+                                copyLines(
+                                    "detail.road-lore",
+                                    listOf(
+                                        "",
+                                        "<rmb><#e6fff3> — сесть за руль",
+                                        "<#e6fff3>2×<shift> — выйти и припарковать на <#ffcf70>2 мин",
+                                        "",
+                                        "<#92bed8>Личный багажник <#e6fff3>· <slots> мест",
+                                        "<#b8b8b8>На каждом сервере свой.",
+                                        "<rmb><#e6fff3> сзади или <shift>+<rmb> — открыть",
+                                    ),
+                                    "slots" to vehicle.trunkSize.toString(),
+                                ),
+                            )
+                        }
                         mount.abilities.highJump?.let { ability ->
                             add(
                                 copy(
@@ -265,22 +286,23 @@ internal class MountGuiItems(
                     }
                 }
             }
-        if (!profile.unlocked) {
+        val name = if (profile.unlocked) copy("list.mount-owned-name", "<#ffacd5><mount>", "mount" to escape(mount.displayName))
+            else copy("list.mount-locked-name", "<#ff9d87><mount>", "mount" to escape(mount.displayName))
+        if (!profile.unlocked && vehicle == null) {
             val locked = when (mount.movement) {
                 MountMovement.WALKING -> MountGuiItemRole.LOCKED_WALKING
                 MountMovement.FLYING -> MountGuiItemRole.LOCKED_FLYING
                 MountMovement.SWIMMING -> MountGuiItemRole.LOCKED_SWIMMING
             }
-            return styledItem(locked, Material.RED_DYE,
-                copy("list.mount-locked-name", "<#ff9d87><mount>", "mount" to escape(mount.displayName)), lore)
+            return styledItem(locked, Material.RED_DYE, name, lore)
         }
-        val name = copy("list.mount-owned-name", "<#ffacd5><mount>", "mount" to escape(mount.displayName))
         return item(
             Material.matchMaterial(mount.iconMaterial) ?: Material.PAPER,
             if (favorite && !detailed) "<#ffcf70>★ $name" else name,
             lore,
             glint = favorite && !detailed,
             customModelData = mount.iconModelData,
+            itemModel = vehicle?.let { NamespacedKey("arc", "mounts/${it.id}") },
         )
     }
 
@@ -787,7 +809,8 @@ internal class MountGuiItems(
                         copy("detail.glow-disabled-name", "<#969696>Свечение: выключено")
                     },
                     actionLore(
-                        copyLines("detail.glow-enabled-lore", listOf("<#8c8c8c>Свечение куплено навсегда.")),
+                        if (mount.roadVehicle != null) emptyList()
+                        else copyLines("detail.glow-enabled-lore", listOf("<#8c8c8c>Свечение куплено навсегда.")),
                         if (profile.glowEnabled) "выключить" else "включить",
                     ),
                     glint = profile.glowEnabled,
@@ -1019,12 +1042,14 @@ internal class MountGuiItems(
         glint: Boolean = false,
         customModelData: Int? = null,
         hideTooltip: Boolean = false,
+        itemModel: NamespacedKey? = null,
     ): ItemStack =
         ItemStack(material).also { stack ->
             stack.editMeta { meta ->
                 meta.displayName(component(display))
                 val lines = lore.map(::component)
-                meta.lore(if (lore.firstOrNull().isNullOrEmpty()) lines else listOf(Component.empty()) + lines)
+                meta.lore(if (lore.firstOrNull().isNullOrEmpty()) lines else listOf(component("")) + lines)
+                if (itemModel != null) meta.itemModel = itemModel
                 meta.addItemFlags(ItemFlag.HIDE_ATTRIBUTES, ItemFlag.HIDE_ENCHANTS, ItemFlag.HIDE_ADDITIONAL_TOOLTIP)
                 meta.setEnchantmentGlintOverride(glint)
                 meta.setHideTooltip(hideTooltip)
@@ -1143,6 +1168,9 @@ internal class MountGuiItems(
     private fun formatSpeed(value: Double): String = "%.2f".format(java.util.Locale.ROOT, value).trimEnd('0').trimEnd('.')
 
     private fun mountFeature(mount: MountDefinition): String? {
+        mount.roadVehicle?.let {
+            return copy("list.road-feature", "<#ffacd5>Багажник на <slots> мест", "slots" to it.trunkSize.toString())
+        }
         val name = if (mount.passengerSeats > 0) {
             copy("list.passenger-feature-name", "Пассажирские места: <passengers>", "passengers" to mount.passengerSeats.toString())
         } else {

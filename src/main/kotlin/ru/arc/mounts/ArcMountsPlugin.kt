@@ -33,9 +33,10 @@ open class ArcMountsPlugin : JavaPlugin(), ArcMountService {
     @Volatile private var hostRedisAvailable = false
     private var shutdownDrain = CompletableFuture.completedFuture(Unit)
     private var lifecycleOpen = false
+    private var displayDrain: CompletableFuture<Void> = CompletableFuture.completedFuture(null)
     private val hotload = PaperPluginHotload(this) {
         stopRuntime()
-        mapOf("storage" to shutdownDrain)
+        mapOf("storage" to shutdownDrain, "displays" to displayDrain)
     }
 
     override fun onEnable() {
@@ -45,6 +46,8 @@ open class ArcMountsPlugin : JavaPlugin(), ArcMountService {
             hotload.register()
             check(shutdownDrain.isDone) { "Previous storage cleanup is still pending" }
             shutdownDrain.getNow(Unit)
+            check(displayDrain.isDone) { "Previous vehicle display cleanup is still pending" }
+            displayDrain.getNow(null)
             lifecycleOpen = true
             shutdownDrain = CompletableFuture()
             startGeneration()
@@ -135,6 +138,8 @@ open class ArcMountsPlugin : JavaPlugin(), ArcMountService {
         var nativeFailure: Throwable? = null
         for (close in listOf<() -> Unit>(
             { retiring?.close() },
+            // Core's cleanup cursor needs future ticks. Never join this drain on the primary thread.
+            { retiringModule?.let { displayDrain = it.closeRoadDisplays() } },
             { hotload.retireGameplayRegistrations() },
             { ru.arc.logging.ArcLogging.close() },
         )) {

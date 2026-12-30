@@ -2,6 +2,7 @@ package ru.arc.mounts
 
 import net.luckperms.api.LuckPerms
 import net.luckperms.api.model.user.User
+import net.luckperms.api.model.user.UserManager
 import net.luckperms.api.node.types.PermissionNode
 import net.luckperms.api.query.QueryOptions
 import java.util.UUID
@@ -16,14 +17,19 @@ interface MountTransferOwnership {
 
 /** Only direct, permanent, context-free ownership can leave an account. Group rewards remain with their group. */
 class LuckPermsMountTransfers(private val luckPerms: LuckPerms) : MountTransferOwnership {
+    private fun userManagerFor(mount: MountDefinition): UserManager {
+        require(mount.transferable) { "Mount with a personal trunk cannot be transferred" }
+        return luckPerms.userManager
+    }
+
     override fun canReceive(playerId: UUID, mount: MountDefinition): CompletableFuture<Boolean> =
-        luckPerms.userManager.loadUser(playerId).thenApply { user ->
+        userManagerFor(mount).loadUser(playerId).thenApply { user ->
             user.nodes.none { it.key.startsWith("arc.mounts.${mount.id}.") } &&
                 (1..mount.maxLevel).none { user.cachedData.getPermissionData(QueryOptions.nonContextual())
                     .checkPermission(mount.levelPermission(it)).asBoolean() }
         }
     override fun snapshot(playerId: UUID, mount: MountDefinition): CompletableFuture<List<String>> =
-        luckPerms.userManager.loadUser(playerId).thenApply { user -> snapshot(user, mount) }
+        userManagerFor(mount).loadUser(playerId).thenApply { user -> snapshot(user, mount) }
 
     private fun snapshot(user: User, mount: MountDefinition): List<String> {
         val nodes = user.nodes.filterIsInstance<PermissionNode>().filter { it.permission.startsWith("arc.mounts.${mount.id}.") }
@@ -44,7 +50,7 @@ class LuckPermsMountTransfers(private val luckPerms: LuckPerms) : MountTransferO
     }
 
     override fun pack(record: MountTransferRecord, mount: MountDefinition): CompletableFuture<Void> =
-        luckPerms.userManager.modifyUser(record.issuer) { user ->
+        userManagerFor(mount).modifyUser(record.issuer) { user ->
             val marker = "arc.mounts.transfer.issued.${record.id}"
             if (user.nodes.any { it.key == marker && it.value }) return@modifyUser
             require(snapshot(user, mount) == record.permissions) { "Mount changed before packing" }
@@ -55,7 +61,7 @@ class LuckPermsMountTransfers(private val luckPerms: LuckPerms) : MountTransferO
         }.thenCompose { verify(record.issuer, "arc.mounts.transfer.issued.${record.id}", record, false) }
 
     override fun apply(record: MountTransferRecord, mount: MountDefinition): CompletableFuture<Void> =
-        luckPerms.userManager.modifyUser(requireNotNull(record.recipient)) { user ->
+        userManagerFor(mount).modifyUser(requireNotNull(record.recipient)) { user ->
             val marker = "arc.mounts.transfer.applied.${record.id}"
             if (user.nodes.any { it.key == marker && it.value }) return@modifyUser
             require(record.permissions.all { allowed(mount, it) }) { "Mount catalog no longer supports this certificate" }

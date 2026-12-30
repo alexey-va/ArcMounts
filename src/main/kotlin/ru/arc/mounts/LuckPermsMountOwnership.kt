@@ -24,6 +24,9 @@ class LuckPermsMountOwnership(private val luckPerms: LuckPerms) : MountOwnership
     private fun CachedPermissionData?.level(mount: MountDefinition): Int =
         (mount.maxLevel downTo 1).firstOrNull { this?.checkPermission(mount.levelPermission(it))?.asBoolean() == true } ?: 0
 
+    internal fun hasLevel(playerId: UUID, mount: MountDefinition): Boolean =
+        luckPerms.userManager.getUser(playerId)?.let(::permissions).level(mount) > 0
+
     /** Display data only. Resolve the context and scan direct selections once for the whole list. */
     internal fun listProfiles(subject: MountPermissionSubject, mounts: List<MountDefinition>): Map<String, MountProfile> {
         val user = luckPerms.userManager.getUser(subject.uniqueId)

@@ -30,6 +30,11 @@ enum class MountControl {
     NATIVE_FLIGHT,
 }
 
+enum class RoadVehicle(val id: String, val trunkSize: Int) {
+    DUCATI("ducati", 9),
+    VESTA("vesta", 27),
+}
+
 enum class MountRarity(val displayName: String, val color: String) {
     COMMON("Обычный", "<white>"),
     UNCOMMON("Необычный", "<green>"),
@@ -439,10 +444,24 @@ data class MountDefinition(
     val visualEntityType: String? = null,
     val glowCurrency: String = currency,
     val iconModelData: Int? = null,
+    val roadVehicle: RoadVehicle? = null,
 ) {
     init {
         require(validId(id)) { "Invalid mount id: $id" }
         require(entityType.isNotBlank()) { "Mount '$id' entity type is blank" }
+        if (roadVehicle != null) {
+            require(id == roadVehicle.id) { "Mount '$id' must match its road-vehicle '${roadVehicle.id}'" }
+            require(movement == MountMovement.WALKING && control == MountControl.VEHICLE && entityType == "PIG" && passengerSeats == 0) {
+                "Mount '$id' road vehicle requires a walking PIG carrier with vehicle control and no passenger seats"
+            }
+            require(appearance == MountAppearance(scale = appearance.scale) && levels.all { it.scaleMultiplier == 1.0 } &&
+                sizeOptions.isEmpty() && skins.isEmpty() && iconModelData == null) {
+                "Mount '$id' road vehicle requires a fixed adult carrier and its own item model"
+            }
+            require(levels.all { it.price == null } && glowPrice == null && abilities == MountAbilities() && behaviors.isEmpty()) {
+                "Mount '$id' road vehicle cannot have prices, abilities or mob behaviors"
+            }
+        }
         require(control != MountControl.PLAYER_FLIGHT || (movement == MountMovement.FLYING && passengerSeats == 0)) {
             "Mount '$id' player-flight control requires a flying mount without passenger seats"
         }

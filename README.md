@@ -6,7 +6,7 @@ providers; this plugin consumes those services and owns mount gameplay.
 
 The two immutable Maven coordinates have independent versions:
 
-- Runtime plugin: `ru.ruscrafting:ArcMounts:0.1.24`
+- Runtime plugin: `ru.ruscrafting:ArcMounts:0.1.26`
 - Java API: `ru.ruscrafting.arc:arc-mounts-api:0.1.1`
 
 ARC shades the API at runtime. Add-ons compile against the API and must not
@@ -14,6 +14,34 @@ embed its classes or the shared SQL, Redis, or metrics provider implementations.
 Change `mountsApiVersion` before publishing any public API contract change;
 never overwrite a published version. Runtime plugin releases can advance
 without changing the API version.
+
+## Road vehicles
+
+Use `/mount admin summon ducati` or `/mount admin summon vesta` for a full
+ride at maximum level without changing ownership. To unlock one permanently
+for a player, use e.g. `/mount admin grant level PlayerName ducati 3`.
+Owners use the ground category in `/mount`. Both vehicles require the
+matching `arc:mounts` item models and sound events from the server pack.
+
+W accelerates, S brakes and reverses, A/D steer, sprint boosts speed and the
+mouse controls the camera. Double-tap sneak on the ground to park for up to
+two minutes within the current ride. Right-click the body to get back in.
+Right-click the rear or sneak and right-click anywhere on the vehicle to
+open storage. Only the driver has access. A new summon, logout, death, world
+change or chunk unload clears the parked model.
+
+Each backend keeps separate storage for each owner and vehicle (9 slots on the
+Ducati, 27 on the Vesta). Vehicle certificates are disabled to preserve access.
+The files live under `plugins/ARC/data/mount-trunks/<uuid>/`. Back up this
+directory together with the corresponding player inventory snapshots.
+HuskSync carries a revision for each local trunk in the inventory profile.
+Standalone servers keep the revision in playerdata. Contents stay on the backend.
+
+After an interrupted write, access fails closed. With the player offline,
+preserve the `.bin`, `.open`, `.pending` and any `data/mount-trunk-recovery`
+files. Compare them with player inventory snapshots before reconciling the two
+inventories. Removing a checkout marker or rolling back only one inventory can
+duplicate or lose the transferred items.
 
 ## Build and verification
 

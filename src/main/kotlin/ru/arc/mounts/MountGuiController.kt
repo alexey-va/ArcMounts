@@ -63,7 +63,11 @@ private class MountListView(
     purpose: MountListPurpose,
 ) {
     val ordered = prioritizeUnlockedMounts(
-        mounts.filter { purpose != MountListPurpose.SHOP || it.price(1) != null },
+        when (purpose) {
+            MountListPurpose.SHOP -> mounts.filter { it.price(1) != null }
+            MountListPurpose.TRADE -> mounts.filter(MountDefinition::transferable)
+            else -> mounts
+        },
         favoriteId.takeIf { purpose == MountListPurpose.COLLECTION },
     ) { profiles.getValue(it.id) }
     val ownedCount = profiles.values.count(MountProfile::unlocked)
@@ -240,12 +244,18 @@ class MountGuiController(
         }
         if (visible.isEmpty()) {
             val filterEmpty = eligible.isNotEmpty()
+            val personalOnly = purpose == MountListPurpose.TRADE && !filterEmpty && view.ownedCount > 0
             val emptyTitle = when {
+                personalOnly -> config.guiText("list.empty-trade-title", "<#ffcf70>Нет маунтов для передачи")
                 purpose == MountListPurpose.SHOP && !filterEmpty -> config.guiText("list.empty-shop-title", "<#ffcf70>Магазин пока пуст")
                 filterEmpty -> config.guiText("list.empty-filter-title", "<#ffcf70>В этой категории пока пусто")
                 else -> config.guiText("list.empty-title", "<#ffcf70>Коллекция пока пуста")
             }
             val lore = when {
+                personalOnly -> config.guiLines(
+                    "list.empty-trade-lore",
+                    listOf("", "<#b8b8b8>Транспорт с личным багажником", "<#b8b8b8>нельзя передать."),
+                )
                 purpose == MountListPurpose.SHOP && !filterEmpty -> config.guiLines("list.empty-shop-lore", listOf("", "<#b8b8b8>Нет доступных маунтов."))
                 filterEmpty -> config.guiLines("list.empty-filter-lore", listOf("", "<#b8b8b8>Смените категорию внизу меню."))
                 else -> config.guiLines(
@@ -350,7 +360,9 @@ class MountGuiController(
             inventory.setItem(layout.slot("glow").index, items.glowItem(mount, profile, merchantAvailable = purchaseAllowed))
         }
         if (mount.skins.isNotEmpty()) inventory.setItem(layout.slot("skins").index, items.skinsItem(mount, profile))
-        inventory.setItem(layout.slot("rider-view").index, items.riderViewTuningItem(mount, profile))
+        if (mount.roadVehicle == null) {
+            inventory.setItem(layout.slot("rider-view").index, items.riderViewTuningItem(mount, profile))
+        }
         abilitySlots.forEach { (slot, abilityId) ->
             mount.ability(abilityId)?.let { ability ->
                 inventory.setItem(slot, items.abilityItem(profile, ability, merchantAvailable = purchaseAllowed))
@@ -614,6 +626,7 @@ class MountGuiController(
             }
         }
         val mount = holder.mountsBySlot[slot]?.let(catalogProvider()::get) ?: return
+        if (holder.purpose == MountListPurpose.TRADE && !mount.transferable) return reopenHolder(player, holder)
         val profile = ownership.profile(subject(player), mount)
         if (holder.listView?.profiles?.get(mount.id)?.unlocked != profile.unlocked) return reopenHolder(player, holder)
         when {
@@ -680,8 +693,10 @@ class MountGuiController(
                 mount.glowPrice != null && configProvider().purchasesEnabled && requireMerchantForPurchase(player, holder) ->
                     openConfirm(player, mount, ConfirmAction.Glow, holder)
             }
-            layout.slot("rider-view").index -> purchases.setRiderViewAutoHide(subject(player), mount, !mount.effectiveRiderViewAutoHide(profile)) {
-                handlePurchaseResult(player, mount, it, holder)
+            layout.slot("rider-view").index -> if (mount.roadVehicle == null) {
+                purchases.setRiderViewAutoHide(subject(player), mount, !mount.effectiveRiderViewAutoHide(profile)) {
+                    handlePurchaseResult(player, mount, it, holder)
+                }
             }
             else -> {
                 holder.abilitiesBySlot[slot]?.let { abilityId ->

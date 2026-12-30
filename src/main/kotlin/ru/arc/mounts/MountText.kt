@@ -36,6 +36,7 @@ private val mountControls = TagResolver.resolver(
     control("lmb", "ЛКМ", '\uE53B'),
     control("rmb", "ПКМ", '\uE53C'),
     control("shift", "Shift", '\uE53D'),
+    control("ctrl", "Ctrl", '\uE5B4'),
     control("space", "Пробел", '\uE5B7'),
 )
 

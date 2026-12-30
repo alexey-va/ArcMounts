@@ -1,7 +1,11 @@
 package ru.arc.mounts
 
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
+import io.mockk.mockk
+import io.mockk.verify
+import net.luckperms.api.LuckPerms
 import ru.arc.onetime.OneTimeUseAbandonResult
 import ru.arc.onetime.OneTimeUseClaim
 import ru.arc.onetime.OneTimeUseClaimRequest
@@ -14,6 +18,50 @@ import java.util.UUID
 import java.util.concurrent.CompletableFuture
 
 class MountTransferFlowTest : StringSpec({
+    "personal trunks prevent packing and recovery before the journal or LuckPerms can change" {
+        val catalog = MountModuleConfig.load(Files.createTempDirectory("arc-mounts-transfer-"), nativeValidation = false).catalog()
+        val lp = mockk<LuckPerms>()
+        val transfers = LuckPermsMountTransfers(lp)
+        for (vehicle in RoadVehicle.entries) {
+            val mount = checkNotNull(catalog[vehicle.id])
+            val issuer = UUID.randomUUID()
+            val recipient = UUID.randomUUID()
+            val record = MountTransferRecord(UUID.randomUUID(), issuer, mount.id, listOf(mount.levelPermission(1)))
+            val store = TestTransferStore(null)
+            val ledger = TestTransferLedger()
+            val ownership = mockk<MountTransferOwnership>()
+            val flow = MountTransferFlow(store, ownership, ledger, { it() })
+            var packed: Result<MountTransferRecord>? = null
+            flow.pack(issuer, mount) { packed = it }
+            packed?.isFailure shouldBe true
+            flow.isBusy(issuer) shouldBe false
+            store.records().isEmpty() shouldBe true
+
+            var recovered: Result<MountTransferRecord>? = null
+            store.save(record)
+            flow.recover(record, mount) { recovered = it }
+            recovered?.isFailure shouldBe true
+            store.get(record.id) shouldBe record
+            var redeemed: Result<MountTransferRecord>? = null
+            store.save(record.copy(stage = MountTransferStage.AVAILABLE))
+            flow.redeem(recipient, record.id, mount) { redeemed = it }
+            redeemed?.isFailure shouldBe true
+            ledger.claimCalls shouldBe 0
+            verify(exactly = 0) {
+                ownership.snapshot(any(), any())
+                ownership.pack(any(), any())
+                ownership.canReceive(any(), any())
+                ownership.apply(any(), any())
+            }
+
+            shouldThrow<IllegalArgumentException> { transfers.snapshot(issuer, mount) }
+            shouldThrow<IllegalArgumentException> { transfers.pack(record, mount) }
+            shouldThrow<IllegalArgumentException> { transfers.canReceive(recipient, mount) }
+            shouldThrow<IllegalArgumentException> { transfers.apply(record.copy(recipient = recipient), mount) }
+        }
+        verify(exactly = 0) { lp.userManager }
+    }
+
     "preowned recipient is rejected before claiming the ledger" {
         val fixture = FlowFixture(allowedToReceive = false)
         var outcome: Result<MountTransferRecord>? = null

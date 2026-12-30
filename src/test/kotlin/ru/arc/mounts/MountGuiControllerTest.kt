@@ -18,6 +18,7 @@ import org.bukkit.event.inventory.InventoryCloseEvent
 import org.bukkit.event.inventory.InventoryType
 import org.junit.jupiter.api.Test
 import ru.arc.TestBase
+import ru.arc.core.BukkitTaskScheduler
 import java.time.Duration
 import java.util.concurrent.CompletableFuture
 
@@ -549,6 +550,106 @@ class MountGuiControllerTest : TestBase() {
             assertCard()
         } finally {
             controller.shutdown()
+        }
+    }
+
+    @Test
+    fun `road cards leave the rider view cell transparent and inert while a normal pig keeps its toggle`() {
+        val config = MountModuleConfig.load(dataPath)
+        val catalog = config.catalog()
+        val ownership = mockk<MountOwnership> {
+            every { profile(any(), any()) } returns MountProfile(2, false, false, riderViewAutoHide = true)
+            every { favoriteMountId(any()) } returns null
+        }
+        val purchases = mockk<MountPurchaseCoordinator>(relaxed = true)
+        val controller = mountGuiController(
+            configProvider = { config },
+            catalogProvider = { catalog },
+            ownership = ownership,
+            wallet = mockk(relaxed = true),
+            purchases = purchases,
+            sessions = mockk(relaxed = true),
+        )
+        val player = server.addPlayer("RoadRider")
+        controller.start()
+        try {
+            for (vehicle in RoadVehicle.entries) {
+                controller.openDetail(player, vehicle.id)
+                val inventory = player.openInventory.topInventory
+                inventory.size shouldBe 36
+                inventory.getItem(33) shouldBe null
+                (0 until inventory.size).filter { inventory.getItem(it) != null } shouldBe
+                    listOf(1, 2, 4, 11, 12, 13, 14, 15, 20, 21, 22, 23, 24, 29, 31)
+                controller.onClick(clickEvent(player.openInventory, 33))
+                player.openInventory.topInventory shouldBe inventory
+            }
+            verify(exactly = 0) { purchases.setRiderViewAutoHide(any(), any(), any(), any()) }
+
+            val pig = checkNotNull(catalog["pig"])
+            controller.openDetail(player, pig.id)
+            val inventory = player.openInventory.topInventory
+            val toggle = inventory.size - 3
+            plainName(inventory.getItem(toggle)) shouldBe "Корпус: скрывается"
+            controller.onClick(clickEvent(player.openInventory, toggle))
+            verify(exactly = 1) { purchases.setRiderViewAutoHide(any(), pig, false, any()) }
+        } finally {
+            controller.shutdown()
+        }
+    }
+
+    @Test
+    fun `personal vehicles cannot open certificate confirmation by command or through the trade list`() {
+        val config = MountModuleConfig.load(dataPath)
+        val catalog = config.catalog()
+        val sessions = mockk<MountSessionController>(relaxed = true)
+        val previewed = mutableListOf<String>()
+        val transfer = MountTransferController(
+            plugin, mockk {
+                every { enabled } returns true
+                every { text(any(), any()) } answers { secondArg() }
+                every { lines(any(), any()) } answers { secondArg() }
+            },
+            catalog, mockk(relaxed = true), mockk(), sessions, { false }, { _, _ -> },
+            profile = { _, mount -> previewed += mount.id; MountProfile(2, false, false) },
+            scheduler = BukkitTaskScheduler(plugin),
+            backgroundStyle = { null },
+            dataPath = dataPath,
+        )
+        var ownsPig = false
+        val ownership = mockk<MountOwnership> {
+            every { profile(any(), any()) } answers {
+                val mount = secondArg<MountDefinition>()
+                val owned = mount.roadVehicle != null || (ownsPig && mount.id == "pig")
+                MountProfile(if (owned) 2 else 0, false, false)
+            }
+            every { favoriteMountId(any()) } returns null
+        }
+        val controller = mountGuiController(
+            configProvider = { config }, catalogProvider = { catalog }, ownership = ownership,
+            wallet = mockk(relaxed = true), purchases = mockk(relaxed = true), sessions = sessions, transfers = { transfer },
+        )
+        val player = server.addPlayer("RoadOwner")
+        player.addAttachment(plugin, "arc.mounts.use", true)
+        controller.start()
+        try {
+            for (vehicle in RoadVehicle.entries) {
+                transfer.confirm(player, vehicle.id)
+                PlainTextComponentSerializer.plainText().serialize(checkNotNull(player.nextComponentMessage())) shouldBe
+                    "Транспорт с личным багажником нельзя передать."
+            }
+            previewed.isEmpty() shouldBe true
+            controller.openTrade(player)
+            plainName(player.openInventory.topInventory.getItem(4)) shouldBe "Нет маунтов для передачи"
+            plainName(player.openInventory.topInventory.getItem(11)) shouldBe "Все · 0"
+            ownsPig = true
+            controller.openTrade(player)
+            plainName(player.openInventory.topInventory.getItem(11)) shouldBe "Все · 1"
+            controller.onClick(clickEvent(player.openInventory, 0))
+            previewed shouldBe listOf("pig")
+            plainName(player.openInventory.topInventory.getItem(15)) shouldBe "Упаковать маунта"
+        } finally {
+            controller.shutdown()
+            transfer.close()
         }
     }
 

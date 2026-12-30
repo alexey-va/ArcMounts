@@ -142,6 +142,57 @@ class MountGuiItemsCurrencyTest : TestBase() {
         listOfNotNull(this as? TextComponent) + children().flatMap { it.textParts() }
 
     @Test
+    fun `road vehicle icons show the real models and only owners see parking and trunk controls`() {
+        val config = bundledMountConfigForCurrency()
+        val catalog = config.catalog()
+        val items = MountGuiItems({ config }, mockk(relaxed = true))
+        val owner = MountProfile(1, false, false)
+        val locked = owner.copy(level = 0)
+        for ((id, slots) in mapOf("ducati" to 9, "vesta" to 27)) {
+            val mount = checkNotNull(catalog[id])
+            val preview = items.mountIcon(mount, locked)
+            val entry = items.mountIcon(mount, owner)
+            val detail = items.mountIcon(mount, owner, detailed = true)
+            for (icon in listOf(preview, entry, detail)) {
+                icon.itemMeta.itemModel?.toString() shouldBe "arc:mounts/$id"
+                icon.customModelDataOrNull shouldBe null
+                icon.plainName() shouldBe if (id == "ducati") "Ducati V4" else "LADA Vesta NG"
+                icon.plainLore().none { "Цена" in it || "💰" in it || "\uE516" in it || "пассажир" in it } shouldBe true
+                val meta = icon.itemMeta
+                (listOf(checkNotNull(meta.displayName())) + checkNotNull(meta.lore())).forEach {
+                    it.decoration(TextDecoration.ITALIC) shouldBe TextDecoration.State.FALSE
+                }
+            }
+            preview.controlKeys() shouldBe emptyList()
+            preview.plainLore().last() shouldBe mount.acquisition
+            entry.plainLore().contains("Багажник на $slots мест") shouldBe true
+            entry.plainLore().takeLast(2) shouldBe listOf("ЛКМ — призвать", "ПКМ — настроить")
+            detail.plainLore().takeLast(7) shouldBe listOf(
+                "", "ПКМ — сесть за руль", "2×Shift — выйти и припарковать на 2 мин",
+                "", "Личный багажник · $slots мест", "На каждом сервере свой.", "ПКМ сзади или Shift+ПКМ — открыть",
+            )
+            detail.controlKeys() shouldBe listOf("rmb", "shift", "rmb", "shift", "rmb").map { "arc.ui.control.$it" }
+            items.levelsItem(mount, owner, purchaseAvailable = true).plainLore() shouldBe listOf("", mount.acquisition)
+            val glow = items.glowItem(mount, owner.copy(glowOwned = true))
+            glow.plainLore() shouldBe listOf("", "ЛКМ — выключить")
+        }
+        items.mountIcon(checkNotNull(catalog["pig"]), owner).itemMeta.hasItemModel() shouldBe false
+    }
+
+    @Test
+    fun `road hints use the pack controls with readable keyboard and mouse fallbacks`() {
+        val config = bundledMountConfigForCurrency()
+        val driving = mountText(config.message("road-controls", ""))
+        driving.controls().map { it.key() } shouldBe listOf("arc.ui.control.ctrl", "arc.ui.control.shift")
+        PlainTextComponentSerializer.plainText().serialize(driving) shouldBe
+            "W газ · S назад · A/D руль · Ctrl ускорение · 2×Shift выход"
+        val parked = mountText(config.message("road-parked", ""))
+        parked.controls().map { it.key() } shouldBe listOf("rmb", "rmb", "shift", "rmb").map { "arc.ui.control.$it" }
+        PlainTextComponentSerializer.plainText().serialize(parked) shouldBe
+            "Стоянка 2 мин ПКМ сесть Багажник ПКМ сзади / Shift+ПКМ"
+    }
+
+    @Test
     fun `passenger capacity appears once and boarding belongs only on the detail card`() {
         val config = bundledMountConfigForCurrency()
         val mount = checkNotNull(config.catalog()["happy_ghast"])

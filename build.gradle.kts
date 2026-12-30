@@ -58,6 +58,8 @@ dependencies {
         exclude(group = "*", module = "*")
     }
     compileOnly("net.luckperms:api:5.4")
+    val huskSync = "net.william278.husksync:husksync-bukkit:3.8.7+1.21.8"
+    compileOnly(huskSync) { isTransitive = false }
     compileOnly("com.github.retrooper:packetevents-spigot:2.12.1") {
         exclude(group = "io.netty")
     }
@@ -75,6 +77,7 @@ dependencies {
         exclude(group = "*", module = "*")
     }
     testImplementation("net.luckperms:api:5.4")
+    testImplementation(huskSync) { isTransitive = false }
     testImplementation("com.github.retrooper:packetevents-spigot:2.12.1") {
         exclude(group = "io.netty")
     }
@@ -111,6 +114,11 @@ tasks.register<Test>("integrationTest") {
     testClassesDirs = integrationTestSourceSet.output.classesDirs
     classpath = integrationTestSourceSet.runtimeClasspath
     shouldRunAfter(tasks.test)
+}
+
+// Like Paper, load the server's Adventure modules before HuskSync's bundled legacy copy.
+tasks.withType<Test>().configureEach {
+    classpath = files(classpath.filter { it.name.startsWith("adventure-") }, classpath)
 }
 
 tasks.jacocoTestReport {

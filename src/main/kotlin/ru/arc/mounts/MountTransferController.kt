@@ -89,9 +89,16 @@ class MountTransferController(
 
     internal fun isBusyWithoutOther(playerId: UUID): Boolean = flow.isBusyWithoutOther(playerId) || playerId in delivering
 
+    private fun packableMount(player: Player, mountId: String): MountDefinition? {
+        val mount = catalog[mountId] ?: return null
+        if (mount.transferable) return mount
+        send(player, "personal-trunk", "<#ff9f0f>Транспорт с личным багажником нельзя передать.")
+        return null
+    }
+
     fun confirm(player: Player, mountId: String, back: (() -> Unit)? = null) {
         if (!access(player)) return
-        val mount = catalog[mountId] ?: return
+        val mount = packableMount(player, mountId) ?: return
         val holder = MountPackingMenu(mountId, back)
         val inventory = Bukkit.createInventory(holder, 27, TextUtils.mm(text("confirm-title", "<#20252b>Упаковка маунта")))
         holder.contents = inventory
@@ -141,8 +148,8 @@ class MountTransferController(
             return
         }
         if (event.rawSlot != 15 || !access(player)) return
+        val mount = packableMount(player, holder.mountId) ?: return
         if (player.inventory.firstEmpty() < 0) { send(player, "full", "<#ff9f0f>Освободите один слот для свидетельства."); return }
-        val mount = catalog[holder.mountId] ?: return
         holder.accepted = true
         player.closeInventory()
         sessions.remove(player.uniqueId, MountRemovalReason.RELOAD)
@@ -226,6 +233,7 @@ class MountTransferController(
     }
 
     private fun deliver(player: Player, record: MountTransferRecord) {
+        val mount = packableMount(player, record.mountId) ?: return
         if (player.inventory.contents.any { certificateId(it) == record.id }) {
             store.saveAsync(record.copy(stage = MountTransferStage.AVAILABLE)).whenComplete { _, failure ->
                 if (failure != null) warn("Mount certificate acknowledgement failed for {}: {}", record.id, failure.javaClass.simpleName)
@@ -238,7 +246,6 @@ class MountTransferController(
         }
         val slot = player.inventory.firstEmpty()
         if (slot < 0) { send(player, "full", "<#ff9f0f>Освободите один слот для свидетельства."); return }
-        val mount = catalog[record.mountId] ?: return
         val level = record.permissions.mapNotNull { it.removePrefix("arc.mounts.${mount.id}.").toIntOrNull() }.max()
         val extras = buildList {
             add(text("certificate-rarity", "<#e6fff3>Редкость: <rarity>").replace("<rarity>", "${mount.rarity.color}${mount.rarity.displayName}"))

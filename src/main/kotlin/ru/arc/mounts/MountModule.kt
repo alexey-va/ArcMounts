@@ -16,6 +16,7 @@ import ru.arc.paper.api.ArcRedisService
 import ru.arc.onetime.OneTimeUseLedger
 import ru.arc.observability.StructuredDebugLine
 import ru.arc.paper.menu.PaperMenuRuntime
+import ru.arc.paper.display.PaperPacketDisplays
 import ru.arc.paper.redis.PaperRedisClient
 import ru.arc.mounts.api.ArcMountConfiguration
 import ru.arc.mounts.api.ArcMountVisibility
@@ -46,6 +47,13 @@ internal class MountModule(
     private var journal: FileMountPurchaseJournal? = null
     private var purchases: MountPurchaseCoordinator? = null
     private var sessions: MountSessionController? = null
+    // Survives configuration reloads. The plugin generation drains the shared owner after the last ride.
+    private val roadDisplays = lazy { PaperPacketDisplays(plugin, "mounts-road") }
+    private var parking: RoadParking? = null
+
+    internal fun closeRoadDisplays(): CompletableFuture<Void> =
+        if (roadDisplays.isInitialized()) roadDisplays.value.closeAsync() else CompletableFuture.completedFuture(null)
+
     private var questEligibility: AutoCloseable? = null
     private var quickSummons: MountQuickSummonController? = null
     private var gui: MountGuiController? = null
@@ -229,6 +237,12 @@ internal class MountModule(
             policy = prepared.carePolicy,
         )
         careBoosts = loadedCareBoosts
+        fun canDrive(player: Player, mount: MountDefinition): Boolean =
+            player.hasPermission("arc.mounts.use") && transfers?.isBusy(player.uniqueId) != true &&
+                (player.hasPermission("arc.mounts.admin") || loadedOwnership.hasLevel(player.uniqueId, mount))
+        if (loadedCatalog.all.any { it.roadVehicle != null }) {
+            parking = RoadParking(plugin, MountTrunks(plugin, dataPath, io, scheduler, loadedConfig), loadedConfig, ::canDrive)
+        }
         val controller =
             MountSessionController(
                 plugin = plugin,
@@ -244,6 +258,18 @@ internal class MountModule(
                 careBoostStatusProvider = { playerId, nowMillis -> loadedCareBoosts.cachedStatus(playerId, nowMillis) },
                 recordProductOutcome = telemetry::recordProductOutcome,
                 questProgress = quests,
+                roadDisplays = { roadDisplays.value },
+                parking = parking,
+                refreshRoad = { player, mount, previous ->
+                    when {
+                        !canDrive(player, mount) -> null
+                        player.hasPermission("arc.mounts.admin") -> previous
+                        else -> {
+                            val subject = MountPermissionSubject(player.uniqueId, player.name, player::hasPermission)
+                            runtimeSettings(loadedConfig, mount, loadedOwnership.profile(subject, mount))
+                        }
+                    }
+                },
                 recordActivity = telemetry::recordActivity,
                 dataPath = dataPath,
             )
@@ -389,6 +415,8 @@ internal class MountModule(
         quickSummons = null
         attempt { sessions?.shutdown() }
         sessions = null
+        attempt { parking?.close() }
+        parking = null
         attempt { purchases?.clear() }
         purchases = null
         journal = null
@@ -469,6 +497,7 @@ internal class MountModule(
             "version" to plugin.pluginMeta.version, "ready" to (stage == "ready"), "stage" to stage,
             "catalog" to (catalog?.all?.size ?: "unavailable"),
             "rides" to (sessions?.activeSessionCount() ?: "unavailable"),
+            "parked" to (sessions?.parkedCount() ?: "unavailable"),
             "ownership" to (ownership != null), "quest_hook" to (questEligibility != null),
             "care_redis" to (redisClient?.isConnected() ?: "unavailable"),
             "purchases_enabled" to (config?.takeIf { purchases != null }?.purchasesEnabled ?: "unavailable"),

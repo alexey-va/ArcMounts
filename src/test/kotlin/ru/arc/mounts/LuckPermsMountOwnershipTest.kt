@@ -108,7 +108,11 @@ class LuckPermsMountOwnershipTest : StringSpec({
                 }
             }.toSet()
             catalog.all.sumOf { it.skins.size } shouldBe 793
-            expected.size shouldBe 1114
+            expected.size shouldBe 1118
+            for (id in listOf("ducati", "vesta")) {
+                expected.filter { it.startsWith("arc.mounts.$id.") }.toSet() shouldBe
+                    setOf("arc.mounts.$id.3", "arc.mounts.$id.glow")
+            }
             val selectedAndUnrelated = setOf(
                 happyGhast.glowDisabledPermission,
                 happyGhast.activeSkinPermission("starlight"),

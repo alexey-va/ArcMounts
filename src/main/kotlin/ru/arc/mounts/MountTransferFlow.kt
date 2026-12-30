@@ -8,6 +8,9 @@ import ru.arc.onetime.OneTimeUseLedger
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
 
+// Trunks are personal and local to each server. A certificate would remove access on every server.
+internal val MountDefinition.transferable: Boolean get() = roadVehicle == null
+
 /**
  * Spawn-owned mount escrow. Call from the main thread; continuations use the owning lifecycle scope.
  * A permission marker is written with the entitlement mutation, so crash recovery cannot grant twice.
@@ -30,7 +33,7 @@ class MountTransferFlow(
     fun isBusy(playerId: UUID): Boolean = isBusyWithoutOther(playerId) || otherBusy(playerId)
 
     fun pack(playerId: UUID, mount: MountDefinition, done: (Result<MountTransferRecord>) -> Unit) {
-        if (!ledger.available || isBusy(playerId) || otherBusy(playerId)) {
+        if (!mount.transferable || !ledger.available || isBusy(playerId) || otherBusy(playerId)) {
             done(Result.failure(IllegalStateException("Transfer unavailable or busy"))); return
         }
         executing += playerId
@@ -41,6 +44,9 @@ class MountTransferFlow(
     }
 
     fun recover(record: MountTransferRecord, mount: MountDefinition, done: (Result<MountTransferRecord>) -> Unit) {
+        if (!mount.transferable || record.mountId != mount.id) {
+            done(Result.failure(IllegalStateException("Mount cannot be transferred"))); return
+        }
         val playerId = record.recipient ?: record.issuer
         if (!ledger.available || playerId in executing || otherBusy(playerId)) return
         executing += playerId
@@ -62,7 +68,7 @@ class MountTransferFlow(
 
     fun redeem(playerId: UUID, id: UUID, mount: MountDefinition, done: (Result<MountTransferRecord>) -> Unit) {
         val record = store.get(id)
-        if (record == null || record.mountId != mount.id || record.stage != MountTransferStage.AVAILABLE ||
+        if (!mount.transferable || record == null || record.mountId != mount.id || record.stage != MountTransferStage.AVAILABLE ||
             !ledger.available || isBusy(playerId) || otherBusy(playerId)
         ) { done(Result.failure(IllegalStateException("Certificate unavailable"))); return }
         executing += playerId

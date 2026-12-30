@@ -48,10 +48,10 @@ class MountModuleConfigTest : StringSpec({
         val config = bundledConfig("catalog")
         val catalog = config.catalog()
 
-        catalog.all shouldHaveSize 72
+        catalog.all shouldHaveSize 74
         catalog.all.groupingBy(MountDefinition::movement).eachCount() shouldBe
-            mapOf(MountMovement.WALKING to 47, MountMovement.FLYING to 14, MountMovement.SWIMMING to 11)
-        catalog.all.map(MountDefinition::id).toSet().size shouldBe 72
+            mapOf(MountMovement.WALKING to 49, MountMovement.FLYING to 14, MountMovement.SWIMMING to 11)
+        catalog.all.map(MountDefinition::id).toSet().size shouldBe 74
         setOf(
             "cat",
             "wolf",
@@ -99,13 +99,66 @@ class MountModuleConfigTest : StringSpec({
         catalog["dolphin"]?.movement shouldBe MountMovement.SWIMMING
         catalog["vex"]?.levels?.map(MountLevelDefinition::scaleMultiplier) shouldBe listOf(1.0, 1.0, 1.0)
         catalog.all.all { it.levels.size == 3 } shouldBe true
-        catalog.all.all { it.skins.size >= 2 } shouldBe true
-        catalog.all.all { it.skins.size >= 7 } shouldBe true
-        catalog.all.all { mount ->
+        val creatures = catalog.all.filter { it.roadVehicle == null }
+        creatures shouldHaveSize 72
+        creatures.all { it.skins.size >= 7 } shouldBe true
+        creatures.all { mount ->
             setOf("electric-spiral", "portal-rings", "witch-helix", "enchanted-orbit", "glow-pulse")
                 .all { mount.skin(it) != null }
         } shouldBe true
-        catalog.all.last().id shouldBe "evoker"
+        catalog.all.takeLast(3).map { it.id } shouldBe listOf("evoker", "ducati", "vesta")
+    }
+
+    "road vehicles use solo fixed carriers and three grant-only levels without creature cosmetics" {
+        val config = bundledConfig("road")
+        val catalog = config.catalog()
+        catalog.all.mapNotNull { it.roadVehicle } shouldBe listOf(RoadVehicle.DUCATI, RoadVehicle.VESTA)
+        catalog["pig"]!!.roadVehicle shouldBe null
+        for (vehicle in RoadVehicle.entries) {
+            val mount = checkNotNull(catalog[vehicle.id])
+            mount.roadVehicle shouldBe vehicle
+            mount.movement shouldBe MountMovement.WALKING
+            mount.control shouldBe MountControl.VEHICLE
+            mount.entityType shouldBe "PIG"
+            mount.passengerSeats shouldBe 0
+            mount.iconMaterial shouldBe "PAPER"
+            mount.glowPrice shouldBe null
+            mount.abilities shouldBe MountAbilities()
+            mount.behaviors shouldBe emptyList()
+            mount.skins shouldBe emptyList()
+            mount.sizeOptions shouldBe emptyList()
+            mount.maxLevel shouldBe 3
+            mount.levels.all { it.price == null && it.scaleMultiplier == 1.0 } shouldBe true
+            mount.levels.zipWithNext().all { (lower, higher) -> lower.speed < higher.speed } shouldBe true
+            mount.levelPermission(3) shouldBe "arc.mounts.${vehicle.id}.3"
+            val bike = vehicle == RoadVehicle.DUCATI
+            mount.appearance.scale shouldBe if (bike) 1.047482 else 0.500719
+            vehicle.trunkSize shouldBe if (bike) 9 else 27
+            val top = mount.level(3)
+            val sprint = top.speed * config.walkingSpeedScale * config.sprintMultiplier * top.sprintMultiplier
+            (sprint in (if (bike) 1.03..config.maximumSpeedBlocksPerTick else 0.95..0.98)) shouldBe true
+        }
+    }
+
+    "road models require an explicit matching id and reject incompatible settings" {
+        fun catalogWith(road: String, option: String = ""): MountCatalog {
+            val root = Files.createTempDirectory("arc-mounts-road-config-")
+            val file = Files.createDirectories(root.resolve("modules")).resolve("mounts.yml")
+            Files.writeString(file, "mounts:\n  ducati:\n    entity: PIG\n    levels: [{speed: 1}]\n    $road\n    $option\n")
+            return MountModuleConfig(ConfigManager.ofModule(root, "mounts.yml")).catalog()
+        }
+        catalogWith("")["ducati"]!!.roadVehicle shouldBe null
+        for (value in listOf("vesta", "DUCATI", "unknown", "null", "true")) {
+            shouldThrow<IllegalArgumentException> { catalogWith("road-vehicle: $value") }
+        }
+        for (option in listOf("passenger-seats: 1", "type: flying", "include-shared-skins: true", "size-tuning: []", "currency: tokens")) {
+            shouldThrow<IllegalArgumentException> { catalogWith("road-vehicle: ducati", option) }
+        }
+        val bike = catalogWith("road-vehicle: ducati")["ducati"]!!
+        shouldThrow<IllegalArgumentException> { bike.copy(entityType = "HORSE") }
+        shouldThrow<IllegalArgumentException> { bike.copy(appearance = MountAppearance(baby = true)) }
+        shouldThrow<IllegalArgumentException> { bike.copy(levels = listOf(MountLevelDefinition(1.0, 10.0))) }
+        shouldThrow<IllegalArgumentException> { bike.copy(levels = listOf(MountLevelDefinition(1.0, null, scaleMultiplier = 1.5))) }
     }
 
     "catalog separates the solo player-flight companion from vehicle mounts" {
@@ -119,7 +172,7 @@ class MountModuleConfigTest : StringSpec({
         shouldThrow<IllegalArgumentException> { bee.copy(passengerSeats = 1) }
     }
 
-    "bundled vehicles accelerate and turn by species with instant braking and explicit zero opt out" {
+    "bundled vehicles override acceleration braking and steering with explicit zero opt out" {
         val config = bundledConfig("timings")
         val standard = MountMotionTiming(Duration.ofMillis(250), Duration.ZERO, Duration.ofMillis(200))
         val agile = MountMotionTiming(Duration.ofMillis(200), Duration.ZERO, Duration.ofMillis(150))
@@ -128,6 +181,8 @@ class MountModuleConfigTest : StringSpec({
         MountModuleConfig(TestConfig(emptyMap())).motionTiming shouldBe standard
         config.catalog().all.filter { it.control == MountControl.VEHICLE }.forEach { mount ->
             mount.motion.resolve(config.motionTiming) shouldBe when (mount.id) {
+                "ducati" -> MountMotionTiming(Duration.ofMillis(800), Duration.ofMillis(350), Duration.ofMillis(350))
+                "vesta" -> MountMotionTiming(Duration.ofMillis(1150), Duration.ofMillis(450), Duration.ofMillis(500))
                 "fox", "breeze" -> agile
                 "ravager", "mega_warden", "hoglin", "creaking", "elder_guardian", "zoglin" -> heavy
                 else -> standard
@@ -228,7 +283,7 @@ class MountModuleConfigTest : StringSpec({
 
     "upgrade currencies allow simple coin purchases and premium token entitlements" {
         val catalog = bundledConfig("currencies").catalog()
-        catalog.all.forEach { mount ->
+        catalog.all.filter { it.roadVehicle == null }.forEach { mount ->
             mount.glowCurrency shouldBe "vault"
             mount.skins.filter { it.price != null }.all { it.currency == "tokens" && checkNotNull(it.price) in 1.0..150.0 } shouldBe true
             checkNotNull(mount.sizeOptions.firstOrNull { it.id == "keychain" }).let { size ->
@@ -311,7 +366,7 @@ class MountModuleConfigTest : StringSpec({
             "star-comet" to MountTrailPattern.COMET,
             "heart-beat" to MountTrailPattern.HEART,
         )
-        catalog.all.forEach { mount ->
+        catalog.all.filter { it.roadVehicle == null }.forEach { mount ->
             expected.forEach { (id, pattern) ->
                 val trail = checkNotNull(mount.skin(id)?.trail)
                 trail.pattern shouldBe pattern
@@ -382,7 +437,7 @@ class MountModuleConfigTest : StringSpec({
         checkNotNull(catalog["magma_cube"]).abilities.passives.single().effect shouldBe MountAbilityEffect.FIRE_RESISTANCE
         checkNotNull(catalog["mega_warden"]).abilities.passives.map(MountPassiveAbilityDefinition::effect) shouldBe
             listOf(MountAbilityEffect.NIGHT_VISION, MountAbilityEffect.STRENGTH, MountAbilityEffect.RESISTANCE)
-        catalog.all.all { it.abilities.displayNames.isNotEmpty() || it.behaviors.isNotEmpty() } shouldBe true
+        catalog.all.filter { it.roadVehicle == null }.all { it.abilities.displayNames.isNotEmpty() || it.behaviors.isNotEmpty() } shouldBe true
     }
 
     "authored sizes remain distinct with inertia disabled" {
@@ -441,10 +496,10 @@ class MountModuleConfigTest : StringSpec({
             listOf(0.1, 0.5, 1.0, 3.0, 10.0)
     }
 
-    "every mount receives command-only extreme sizes inside the native scale envelope" {
+    "every creature receives command-only extreme sizes inside the native scale envelope" {
         val catalog = bundledConfig("extreme-sizes").catalog()
 
-        catalog.all.all { mount ->
+        catalog.all.filter { it.roadVehicle == null }.all { mount ->
             val extremes = mount.sizeOptions.filter(MountSizeOptionDefinition::grantOnly)
             extremes.size == 2 &&
                 extremes.all { it.minimumLevel == 1 } &&

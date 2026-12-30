@@ -58,7 +58,7 @@ tuning:
   # Level 1 clears ordinary blocks; levels 2 and 3 unlock two- and four-block climbing.
   walking-max-step-height-by-level: [1.10, 2.00, 4.00]
 
-# Every mount receives separately owned extremes, sold for tokens or granted
+# Creature mounts receive separately owned extremes, sold for tokens or granted
 # through mount administration and rewards. Ordinary tuning remains free.
 size-tuning-defaults:
   standard: {id: standard, name: "Обычный ×1", multiplier: 1.0}
@@ -149,6 +149,8 @@ gui:
       mount-owned-core:
         - "<type-value> <#8c8c8c>· <#e6fff3>Уровень <level>/<max-level>"
       feature-name: "<#ffacd5><feature>"
+      type-road: "<#92bed8>Наземный"
+      road-feature: "<#ffacd5>Багажник на <slots> мест"
       passenger-feature-name: "Пассажирские места: <passengers>"
       mount-locked-name: "<#ff9d87><mount>"
       mount-locked-core:
@@ -169,6 +171,14 @@ gui:
       innate-ability-line: "<#8c8c8c>Особенность: <#ffacd5><ability>"
       innate-description: "<#8c8c8c><ability-description>"
       passenger-feature-line: "<#8c8c8c>Особенность: <#ffacd5>Пассажирские места: <passengers>"
+      road-lore:
+        - ""
+        - "<rmb><#e6fff3> — сесть за руль"
+        - "<#e6fff3>2×<shift> — выйти и припарковать на <#ffcf70>2 мин"
+        - ""
+        - "<#92bed8>Личный багажник <#e6fff3>· <slots> мест"
+        - "<#b8b8b8>На каждом сервере свой."
+        - "<rmb><#e6fff3> сзади или <shift>+<rmb> — открыть"
       passenger-feature-action: "<rmb><#e6fff3> по маунту — сесть пассажиром"
       effect-owned-line: "<#8c8c8c>Эффект: <#ffacd5><ability>"
       upgrade-available-line: "<#8c8c8c>Улучшение: <#92bed8><ability> <#969696>(не куплено)"
@@ -387,6 +397,8 @@ gui:
   back-command: m
 
 messages:
+  road-controls: "<white>W <gray>газ · <white>S <gray>назад · <white>A/D <gray>руль · <ctrl> <gray>ускорение · 2×<shift> <gray>выход"
+  road-parked: "<green>Стоянка 2 мин <rmb><gray> сесть <aqua>Багажник <rmb><gray> сзади / <shift>+<rmb>"
   ground-controls: "<gray>WASD — движение, <space> — прыжок, двойной <shift> — спешиться"
   native-flight-controls: "<gray>WASD — полёт по взгляду, <space> — вверх, двойной <shift> — спешиться"
   player-flight-controls: "<gray>WASD — полёт, <space> — вверх, <shift> — вниз, двойной <shift> — завершить"
@@ -4020,3 +4032,47 @@ mounts:
         preset: shadow
         price: 70
         currency: tokens
+  ducati:
+    road-vehicle: ducati
+    type: walking
+    control: vehicle
+    entity: PIG
+    passenger-seats: 0
+    item: PAPER
+    name: "Ducati V4"
+    rarity: legendary
+    acquisition: "выдаёт администратор"
+    description:
+      - "Спортбайк с резким разгоном."
+    include-shared-skins: false
+    appearance: {scale: 1.047482}
+    motion:
+      acceleration-time: 800ms
+      deceleration-time: 350ms
+      turn-time: 350ms
+    levels:
+      - {speed: 3.2}
+      - {speed: 4.5}
+      - {speed: 5.65}
+  vesta:
+    road-vehicle: vesta
+    type: walking
+    control: vehicle
+    entity: PIG
+    passenger-seats: 0
+    item: PAPER
+    name: "LADA Vesta NG"
+    rarity: epic
+    acquisition: "выдаёт администратор"
+    description:
+      - "Белый седан с плавным ходом."
+    include-shared-skins: false
+    appearance: {scale: 0.500719}
+    motion:
+      acceleration-time: 1150ms
+      deceleration-time: 450ms
+      turn-time: 500ms
+    levels:
+      - {speed: 2.8}
+      - {speed: 3.9}
+      - {speed: 5.2}

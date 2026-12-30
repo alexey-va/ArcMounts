@@ -20,6 +20,9 @@ dependencyResolutionManagement {
                 includeGroup("net.md-5")
             }
         }
+        maven("https://repo.william278.net/releases/") {
+            content { includeGroup("net.william278.husksync") }
+        }
         maven("https://repo.lucko.me/") {
             content { includeGroup("net.luckperms") }
         }

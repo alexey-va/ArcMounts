@@ -163,11 +163,14 @@ open class MountModuleConfig(private val config: Config) {
                 val id = rawId.lowercase(Locale.ROOT)
                 require(id == rawId) { "Mount id '$rawId' must be normalized lowercase" }
                 val root = "mounts.$id"
+                val roadVehicle = roadVehicle(root)
                 val levels = levelList(root, id)
                 val appearance = appearance("$root.appearance")
-                val skins = skinList(root, id)
+                val skins = if (roadVehicle == null) skinList(root, id) else emptyList()
+                val currency = config.stringOrNull("$root.currency")?.trim() ?: "vault"
                 MountDefinition(
                     id = id,
+                    roadVehicle = roadVehicle,
                     movement = strictMovement(config.string("$root.type", "walking"), id),
                     entityType = config.string("$root.entity", id).trim().uppercase(Locale.ROOT),
                     passengerSeats = config.integer("$root.passenger-seats", 0),
@@ -182,19 +185,31 @@ open class MountModuleConfig(private val config: Config) {
                     abilities = abilities("$root.abilities", abilityUpgrades),
                     appearance = appearance,
                     skins = skins,
-                    sizeOptions = sizeOptionList(root, id, levels, appearance, skins),
+                    sizeOptions = if (roadVehicle == null) sizeOptionList(root, id, levels, appearance, skins) else emptyList(),
                     behaviors = behaviorList(root, id),
                     motion = motion("$root.motion"),
-                    currency = config.string("$root.currency", "vault").trim(),
+                    currency = currency,
                     control = strictControl(config.string("$root.control", "vehicle"), id),
                     visualEntityType = config.string("$root.visual-entity", "").trim().uppercase(Locale.ROOT).ifEmpty { null },
-                    glowCurrency = config.string(
-                        "$root.buy-glow-currency",
-                        config.string("$root.currency", "vault"),
-                    ).trim(),
+                    glowCurrency = config.stringOrNull("$root.buy-glow-currency")?.trim() ?: currency,
                 )
             }
         return MountCatalog(definitions)
+    }
+
+    private fun roadVehicle(root: String): RoadVehicle? {
+        val keys = config.keys(root)
+        if ("road-vehicle" !in keys) return null
+        val model = config.stringOrNull("$root.road-vehicle")
+        val vehicle = requireNotNull(RoadVehicle.entries.find { it.id == model }) {
+            "Invalid $root.road-vehicle '$model'"
+        }
+        val unsupported = keys.intersect(setOf("size-tuning", "skins", "currency", "buy-glow-currency", "buy-glow", "item-model-data"))
+        require(unsupported.isEmpty()) { "$root road vehicle cannot use ${unsupported.sorted()}" }
+        require("include-shared-skins" !in keys || config.booleanOrNull("$root.include-shared-skins") == false) {
+            "$root road vehicle cannot use shared skins"
+        }
+        return vehicle
     }
 
     open fun validated(nativeValidation: Boolean = true): MountModuleConfig {
