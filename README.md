@@ -24,7 +24,17 @@ Owners use the ground category in `/mount`. Both vehicles require the
 matching `arc:mounts` item models and sound events from the server pack.
 
 W accelerates, S brakes and reverses, A/D steer, sprint boosts speed and the
-mouse controls the camera. Double-tap sneak on the ground to park for up to
+mouse controls the camera. On a glancing hit, the wheels keep the clear part
+of the movement along the wall. A direct hit still stops the vehicle. Steer
+away under power or back out to clear the bumper.
+
+The automatic gearbox uses actual wheel travel for its sound. Listen for a
+rising pull, a short cut and a lower note after each shift. Lifting the
+throttle or braking lets the engine wind down. Reverse has one ratio. The
+sound does not change acceleration or top speed. Keep the timings in
+`RoadEngine.kt` in sync with `scripts/assets/road_engines.py` in the ops repo.
+
+Double-tap sneak on the ground to park for up to
 two minutes within the current ride. Right-click the body to get back in.
 Right-click the rear or sneak and right-click anywhere on the vehicle to
 open storage. Only the driver has access. A new summon, logout, death, world

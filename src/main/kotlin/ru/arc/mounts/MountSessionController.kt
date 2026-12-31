@@ -851,11 +851,9 @@ class MountSessionController internal constructor(
         val timing = session.definition.motion.resolve(configProvider().motionTiming)
         val desired = road.drive.advance(session.input, maximumSpeed(session, now), timing, session.settings.handlingMultiplier)
         val here = entity.location
-        val speed = desired.forward * desired.speed
-        val blocked = desired.speed != 0.0 && !road.geometry.fits(here.clone().add(speed.x, 0.0, speed.z), desired.yaw)
-        val next = if (blocked) RoadDrive(road.drive.yaw, steering = desired.steering) else desired
+        val (next, speed) = road.geometry.constrainRoadMotion(here, road.drive, desired)
         road.move(here, next, session.input, session.ticks)
-        entity.velocity = if (blocked) Vector(0.0, entity.velocity.y, 0.0) else Vector(speed.x, entity.velocity.y, speed.z)
+        entity.velocity = Vector(speed.x, entity.velocity.y, speed.z)
         entity.fallDistance = 0f
         session.bodyYaw = next.yaw
         entity.setRotation(next.yaw, 0f)

@@ -16,7 +16,6 @@ import ru.arc.paper.display.PacketItemDisplay
 import ru.arc.paper.display.PaperPacketDisplays
 import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.roundToInt
 
 internal data class RoadPart(val name: String, val x: Float, val y: Float, val z: Float) {
     val wheel get() = name == "front" || name == "rear" || name == "wheel"
@@ -46,6 +45,8 @@ internal class RoadGeometry(val vehicle: RoadVehicle) {
         if (bike && bank != 0f) p.add(0f, -.91f, 0f).rotateZ(bank).add(0f, .91f, 0f)
         return p.rotateY(-yaw.radians())
     }
+
+    fun trailingOffset(speed: Double, yaw: Float) = offset(0f, 0f, if (speed > 0) zones[2] else zones[1], yaw)
 
     // The carrier is deliberately narrow to set the seat height. Check both ends of the vehicle
     // as well, leaving the bottom block to Paper's own step and slab handling.
@@ -101,7 +102,7 @@ internal class RoadVehicleModel(
     private var last = carrier.location
     private var spin = 0f
     private var bank = 0f
-    private var nextSound = if (geometry.bike) 15L else 16L
+    private val engine = RoadEngine(geometry.vehicle)
     private var throttling = false
     var drive = RoadDrive(last.yaw)
         private set
@@ -147,10 +148,10 @@ internal class RoadVehicleModel(
         if (changed) handles.forEach { (part, handle) -> handle.transformation = pose(part) }
 
         val gas = input.forwardAxis != 0.0
-        if (gas && tick >= nextSound) {
-            val period = (8f / (.8f + abs(rolled) * .8f)).roundToInt().coerceIn(5, 10)
-            location.world.playSound(location, "arc:mounts_${geometry.vehicle.id}_drive", SoundCategory.NEUTRAL, .33f, 8f / period)
-            nextSound = tick + period
+        engine.advance(tick, rolled, input.forwardAxis)?.let { sound ->
+            location.world.playSound(
+                location, "arc:mounts_${geometry.vehicle.id}_${sound.cue}", SoundCategory.NEUTRAL, sound.volume, sound.pitch,
+            )
         }
         if (geometry.bike && throttling && !gas && rolled > .65f) {
             for (x in listOf(-.265f, .265f)) {
