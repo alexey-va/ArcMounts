@@ -6,7 +6,7 @@ providers; this plugin consumes those services and owns mount gameplay.
 
 The two immutable Maven coordinates have independent versions:
 
-- Runtime plugin: `ru.ruscrafting:ArcMounts:0.1.30`
+- Runtime plugin: `ru.ruscrafting:ArcMounts:0.1.31`
 - Java API: `ru.ruscrafting.arc:arc-mounts-api:0.1.1`
 
 ARC shades the API at runtime. Add-ons compile against the API and must not
@@ -31,7 +31,7 @@ For example, `/mount admin grant level PlayerName jet 3` unlocks the jet.
 
 Hold W to let the vehicle steer around obstacles. It returns to its original
 course after a short obstacle when the exit is clear. At a long wall it turns
-to follow the open side. A/D override the assist. The mouse stays free.
+toward the nearer open end when it can see one. A/D override the assist. The mouse stays free.
 
 With the bundled settings at level 3 and 20 TPS, straight-line speed in
 blocks per second is 28.8 / 33.1 on the Ducati, 25.0 / 28.7 in the Vesta,

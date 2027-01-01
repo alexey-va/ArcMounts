@@ -202,6 +202,26 @@ class CraftTest : StringSpec({
         }
     }
 
+    "a head-on pilot takes the nearer open end of a broad wall from either side" {
+        MockBukkitTestRuntime.open().use {
+            for (craft in Craft.entries) for (direction in listOf(-1, 1)) {
+                val track = CraftTrack(craft)
+                val limit = if (craft == Craft.JET) 3.22575 else 1.39725
+                track.at.x = 5.0 * direction
+                track.water = { _, _, _ -> craft == Craft.SUBMARINE }
+                track.solid = BoundingBox(-7.5, 62.0, 25.0, 7.5, 69.0, 26.0)
+                var drive = CraftDrive(0f, limit)
+                repeat(27) {
+                    val (next, step) = track.hull.move(track.at, drive, drive, limit, 352.0, true)
+                    track.at.add(step.x, step.y, step.z)
+                    drive = next
+                    track.hull.fits(track.at, next.yaw) shouldBe true
+                }
+                (track.at.x * direction > 8.0) shouldBe true
+            }
+        }
+    }
+
     "holding thrust steers the whole craft along a solid wall without repeated stops" {
         MockBukkitTestRuntime.open().use {
             for (craft in Craft.entries) for (yaw in listOf(0f, -32f)) {

@@ -204,7 +204,12 @@ internal class CraftHull(val craft: Craft) {
         val across = MotionVector(axis.z, 0.0, -axis.x)
         val width = sections.maxOf { abs(it.side) + it.half * (abs(axis.x) + abs(axis.z)) }
         val through = look + axis * if (jet) 4.2 else 2.4
-        for (shift in doubleArrayOf(width * .6, width + .9)) for (sign in -1..1 step 2) {
+        // On a square approach check one more lane for a nearby wall end.
+        // Keep glancing turns in the direction the pilot is already travelling.
+        val shifts = if (min(abs(axis.x), abs(axis.z)) < .035) {
+            doubleArrayOf(width * .6, width + .9, width + 3.1)
+        } else doubleArrayOf(width * .6, width + .9)
+        for (shift in shifts) for (sign in -1..1 step 2) {
             val side = across * sign.toDouble()
             val lane = at.clone().add(side.x * shift, 0.0, side.z * shift)
             if (!sections.all { space.path(it.box(lane, axis), through) }) continue

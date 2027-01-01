@@ -108,6 +108,93 @@ class RoadContactTest : StringSpec({
         }
     }
 
+    "lifting off or braking during the first arc cannot carry a rider off a bridge" {
+        for (brake in listOf(false, true)) {
+            val track = ContactTrack(RoadVehicle.DUCATI, RoadDrive(-12f, 1.656))
+            track.road(min = -4.0, max = 4.0)
+            track.obstacle(-90.0, 90.0, z = 6.3)
+            repeat(3) { track.step(MountInputState(forward = true), 1.656) }
+            track.drive.yaw shouldBe -48f
+            repeat(18) {
+                track.step(MountInputState(backward = brake && it == 0), 1.656)
+                withClue("tick $it x=${track.at.x}") { (track.at.x < 4.0) shouldBe true }
+            }
+            track.drive.speed shouldBe 0.0
+            val x = track.at.x
+            repeat(6) { track.step(MountInputState(backward = true), 1.656) }
+            (track.at.x < x - .5) shouldBe true
+        }
+    }
+
+    "a nearby wall end in mid-air is never preferred to the longer road" {
+        for (side in listOf(-1, 1)) {
+            val track = ContactTrack(RoadVehicle.DUCATI, RoadDrive(0f, 1.44))
+            track.at.x = side * 5.0
+            track.road(min = if (side > 0) -100.0 else -8.0, max = if (side > 0) 8.0 else 100.0)
+            track.obstacle(-7.5, 7.5, z = 1.1805)
+            repeat(35) { track.step(MountInputState(forward = true), 1.44) }
+            (track.at.x * side < -8.0) shouldBe true
+        }
+    }
+
+    "the outer tyre remains on six and seven block bridges throughout a turn" {
+        for (type in RoadVehicle.entries) for (width in 6..7) for (yaw in listOf(0f, -.01f)) {
+            val track = ContactTrack(type, RoadDrive(yaw))
+            val shape = RoadGeometry(type)
+            track.at.z = .5
+            track.road(min = -width * .5, max = width * .5)
+            track.obstacle(-12.0, 12.0, z = 20.0)
+            repeat(60) { tick ->
+                val old = track.drive.yaw
+                track.step(MountInputState(forward = true), if (shape.bike) 1.44 else 1.248)
+                for (angle in listOf(old, track.drive.yaw)) {
+                    for (part in shape.parts.filter { it.wheel }) {
+                        val x = track.at.x + shape.offset(part.x, 0f, part.z, angle).x
+                        withClue("$type $width at tick $tick, yaw $angle, wheel at $x") {
+                            (abs(x) + (if (shape.bike) .32 else .48) < width * .5) shouldBe true
+                        }
+                    }
+                    if (!shape.bike) {
+                        val heading = RoadDrive(angle).forward
+                        val corner = if (heading.x < 0) .356 else -1.276
+                        val nose = track.at.z + 2.16 * heading.z - corner * heading.x
+                        withClue("$width at tick $tick, yaw $angle, bumper at $nose") { (nose < 20.0) shouldBe true }
+                    }
+                }
+            }
+        }
+    }
+
+    "the corner of the Vesta clears a grazing wall even a frame behind the driver" {
+        for (side in listOf(-1, 1)) {
+            val track = ContactTrack(RoadVehicle.VESTA, RoadDrive(-15f * side))
+            track.at.z = .5
+            track.obstacle(6.0 * side - .5, 6.0 * side + .5, z = 6.0, depth = 52.0)
+            repeat(70) { tick ->
+                val old = track.drive.forward
+                track.step(MountInputState(forward = true), 1.248)
+                for (heading in listOf(old, track.drive.forward)) {
+                    // Outer front corner of the packed model, relative to the driver's seat.
+                    val corner = if (side > 0) .592 else -1.512
+                    val x = track.at.x + corner * heading.z + 1.738 * heading.x
+                    withClue("side $side tick $tick, corner at $x") { (x * side < 5.5) shouldBe true }
+                }
+            }
+            track.drive.yaw shouldBe 0f
+            (track.at.z > 61.0) shouldBe true
+        }
+    }
+
+    "a square approach near either end of a wall takes the short way around" {
+        for (type in RoadVehicle.entries) for (direction in listOf(-1, 1)) {
+            val track = ContactTrack(type, RoadDrive(0f))
+            track.at.x = 5.0 * direction
+            track.obstacle(-7.5, 7.5, z = 20.0)
+            repeat(45) { track.step(MountInputState(forward = true), 1.44) }
+            withClue("$type side $direction ended at ${track.at.x}") { (track.at.x * direction > 8.0) shouldBe true }
+        }
+    }
+
     "the bike turns before the world border even when all adjacent chunks are loaded" {
         val track = ContactTrack(RoadVehicle.DUCATI, RoadDrive(0f, 1.44))
         track.at.z = 98.7
@@ -260,10 +347,15 @@ class RoadContactTest : StringSpec({
             "$type keeps moving along a wall on repeated glancing contact, direction $direction" {
                 val track = ContactTrack(type, RoadDrive(-15f * direction, speed))
                 track.sideWall()
-                repeat(16) { track.step(gas) }
+                repeat(8) { track.step(gas) }
+                val clear = track.at.x
+                repeat(8) { track.step(gas) }
                 if (direction > 0) {
                     track.drive.yaw shouldBe 0f
-                    (abs(track.at.x) < .35) shouldBe true
+                    // Allow two .18-block clearance steps for the asymmetric
+                    // driver's seat. Once aligned there must be no lateral creep.
+                    (abs(clear) <= 2 * .18 + 1e-8) shouldBe true
+                    track.at.x shouldBe (clear plusOrMinus 1e-8)
                 } else track.at.x shouldBe (0.0 plusOrMinus 1e-8)
                 (track.at.z * direction > abs(speed) * 12) shouldBe true
                 (track.drive.speed * direction > 0) shouldBe true
