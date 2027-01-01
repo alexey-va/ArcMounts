@@ -75,6 +75,7 @@ open class MountModuleConfig(private val config: Config) {
     open val summonCooldown: Duration get() = config.duration("safety.summon-cooldown", Duration.ofSeconds(2))
     open val riderKnockoffDamage: Double get() = config.double("safety.rider-knockoff-damage", 6.0)
     open val doubleSneakWindow: Duration get() = config.duration("controls.double-sneak-window", Duration.ofMillis(450))
+    open val roadDoubleSneakWindow: Duration get() = config.duration("controls.road-double-sneak-window", Duration.ofSeconds(1))
     open val descendingHintCooldown: Duration get() = config.duration("controls.hint-cooldown", Duration.ofSeconds(5))
     open val passengerCarrierScale: Double get() = config.double("passengers.carrier-scale", 0.8)
     open val passengerCarrierYawOffset: Double get() = config.double("passengers.carrier-yaw-offset", 90.0)
@@ -222,6 +223,7 @@ open class MountModuleConfig(private val config: Config) {
             "Mount rider-knockoff-damage must be positive"
         }
         require(!doubleSneakWindow.isZero && !doubleSneakWindow.isNegative) { "Mount double-sneak-window must be positive" }
+        require(roadDoubleSneakWindow.toMillis() > 0) { "Mount road-double-sneak-window must be at least one millisecond" }
         require(passengerCarrierScale.isFinite() && passengerCarrierScale in 0.1..2.0) {
             "Mount passenger carrier-scale must be between 0.1 and 2.0"
         }

@@ -13,6 +13,25 @@ import java.nio.file.Files
 import java.time.Duration
 
 class MountModuleConfigTest : StringSpec({
+    "road drivers can release and tap again after a delay without changing flight controls" {
+        val config = MountModuleConfig(TestConfig(emptyMap()))
+        val road = DoubleSneakGesture(config.roadDoubleSneakWindow.toMillis())
+        val other = DoubleSneakGesture(config.doubleSneakWindow.toMillis())
+        listOf(road, other).forEach {
+            it.update(true, 1_000) shouldBe SneakGestureResult.PRESSED
+            it.update(true, 1_300) shouldBe SneakGestureResult.NONE
+            it.update(false, 1_450) shouldBe SneakGestureResult.NONE
+        }
+        road.update(true, 1_750) shouldBe SneakGestureResult.DOUBLE_PRESSED
+        other.update(true, 1_750) shouldBe SneakGestureResult.PRESSED
+        road.update(false, 1_900)
+        road.update(true, 2_000) shouldBe SneakGestureResult.PRESSED
+        road.update(false, 2_100)
+        road.update(true, 3_001) shouldBe SneakGestureResult.PRESSED
+        road.update(false, 3_010)
+        road.update(true, 4_001) shouldBe SneakGestureResult.DOUBLE_PRESSED
+    }
+
     "new module generations pick up new movement timing and rider settings" {
         fun settings(turn: String, timeout: String, pitch: Double) = MountModuleConfig(TestConfig(mapOf(
             "movement" to mapOf("turn-time" to turn),

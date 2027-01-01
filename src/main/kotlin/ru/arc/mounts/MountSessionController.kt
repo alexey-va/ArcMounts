@@ -3,7 +3,6 @@ package ru.arc.mounts
 import io.papermc.paper.event.player.PlayerTrackEntityEvent
 import org.bukkit.Input
 import org.bukkit.Location
-import org.bukkit.SoundCategory
 import org.bukkit.NamespacedKey
 import org.bukkit.Particle
 import org.bukkit.Sound
@@ -350,7 +349,9 @@ class MountSessionController internal constructor(
                     definition = definition,
                     settings = settings,
                     expiresAtMillis = System.currentTimeMillis() + durationMillis.coerceAtLeast(1L),
-                    sneakGesture = DoubleSneakGesture(config.doubleSneakWindow.toMillis()),
+                    sneakGesture = DoubleSneakGesture(
+                        (if (road != null) config.roadDoubleSneakWindow else config.doubleSneakWindow).toMillis(),
+                    ),
                     bodyYaw = spawned.yaw,
                     visualEntityId = visualEntity?.uniqueId,
                     road = road,
@@ -378,9 +379,8 @@ class MountSessionController internal constructor(
             }
             lastSummonAt[player.uniqueId] = now
             onStateChanged()
-            if (definition.roadVehicle != null) {
-                val at = spawned.location
-                player.world.playSound(at, "arc:mounts_${definition.id}_start", SoundCategory.NEUTRAL, .52f, 1f)
+            if (road != null) {
+                road.startEngine(player)
             } else {
                 player.world.spawnParticle(Particle.END_ROD, player.location, 10, 0.4, 0.4, 0.4, 0.01)
                 player.world.playSound(player.location, Sound.ENTITY_HORSE_SADDLE, 1.0f, 1.0f)
@@ -536,7 +536,9 @@ class MountSessionController internal constructor(
                 if (session.lastHintAtMillis == Long.MIN_VALUE || now - session.lastHintAtMillis >= config.descendingHintCooldown.toMillis()) {
                     session.lastHintAtMillis = now
                     val (messageKey, fallback) =
-                        if (session.definition.movement == MountMovement.WALKING ||
+                        if (session.road != null) {
+                            "road-dismount-hint" to "<yellow>Ещё раз <shift> <gray>или <white>/mount exit"
+                        } else if (session.definition.movement == MountMovement.WALKING ||
                             session.definition.control == MountControl.NATIVE_FLIGHT) {
                             "dismount-hint" to "<yellow>Ещё раз <shift> — спешиться"
                         } else {
@@ -782,7 +784,7 @@ class MountSessionController internal constructor(
                     }
                     if (session.road != null) {
                         try {
-                            driveRoad(entity, session, session.road, now)
+                            driveRoad(player, entity, session, session.road, now)
                         } catch (failure: Exception) {
                             warn("Stopped road vehicle {}: {}", session.definition.id, failure.javaClass.simpleName)
                             remove(session.playerId, MountRemovalReason.INVALID)
@@ -847,12 +849,12 @@ class MountSessionController internal constructor(
             .coerceAtMost(config.maximumSpeedBlocksPerTick)
     }
 
-    private fun driveRoad(entity: LivingEntity, session: MountSession, road: RoadVehicleModel, now: Long) {
+    private fun driveRoad(player: Player, entity: LivingEntity, session: MountSession, road: RoadVehicleModel, now: Long) {
         val timing = session.definition.motion.resolve(configProvider().motionTiming)
         val desired = road.drive.advance(session.input, maximumSpeed(session, now), timing, session.settings.handlingMultiplier)
         val here = entity.location
         val (next, speed) = road.geometry.constrainRoadMotion(here, road.drive, desired)
-        road.move(here, next, session.input, session.ticks)
+        road.move(player, here, next, session.input, session.ticks)
         entity.velocity = Vector(speed.x, entity.velocity.y, speed.z)
         entity.fallDistance = 0f
         session.bodyYaw = next.yaw

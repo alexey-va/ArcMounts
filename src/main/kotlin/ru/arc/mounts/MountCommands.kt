@@ -34,6 +34,12 @@ class MountCommand(
         }
         when (args.firstOrNull()?.lowercase(Locale.ROOT)) {
             null, "menu" -> openPlayerMenu(sender)
+            "exit" -> when {
+                sender !is Player -> sender.sendMessage(MountText.playerOnly())
+                args.size != 1 -> sender.sendMessage(TextUtils.mm("<yellow>/$label exit <gray>— спешиться", true))
+                sessions.isRiding(sender.uniqueId) -> sessions.remove(sender.uniqueId, MountRemovalReason.DISMOUNTED)
+                else -> sender.sendMessage(TextUtils.mm("<gray>Вы уже спешились.", true))
+            }
             "shop" -> if (sender is Player) openShop(sender) else openPlayerMenu(sender)
             "owned" -> if (sender is Player) openOwned(sender) else openPlayerMenu(sender)
             "upgrades" -> if (sender is Player) openUpgrades(sender) else openPlayerMenu(sender)
@@ -353,6 +359,7 @@ class MountCommand(
 
     private fun sendHelp(sender: CommandSender, label: String) {
         sender.sendMessage(TextUtils.mm("<gold>/$label <gray>— открыть коллекцию маунтов", true))
+        if (sender is Player) sender.sendMessage(TextUtils.mm("<gold>/$label exit <gray>— спешиться", true))
         sender.sendMessage(TextUtils.mm("<gold>/$label menu <gray>— открыть коллекцию", true))
         sender.sendMessage(TextUtils.mm(config().message("player-command-help", "<#92bed8>/mount shop <#e6fff3>— покупки у торговца на спавне; <#92bed8>/mount upgrades <#e6fff3>— развитие; <#92bed8>/mount trade <#e6fff3>— передача и перепродажа.")))
         if (sender.canViewMountAdmin()) sender.sendMessage(TextUtils.mm("<yellow>/mount admin <gray>— сводка и команды", true))
@@ -382,7 +389,7 @@ class MountCommand(
         if (args.size == 1) {
             return buildList {
                 add("help")
-                if (sender is Player) addAll(listOf("menu", "shop", "owned", "upgrades", "trade", "view", "pack"))
+                if (sender is Player) addAll(listOf("menu", "shop", "owned", "upgrades", "trade", "view", "pack", "exit"))
                 if (sender.canViewMountAdmin()) add("admin")
                 if (sender.isLocalMountConsole()) add("debug")
             }.matching(args[0])

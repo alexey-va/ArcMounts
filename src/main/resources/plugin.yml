@@ -12,7 +12,7 @@ softdepend:
 commands:
   mount:
     description: Open and administer the mount collection
-    usage: /mount [menu|help|admin]
+    usage: /mount [menu|exit|help|admin]
     permission: arc.mounts.use
 permissions:
   arc.mounts.admin:

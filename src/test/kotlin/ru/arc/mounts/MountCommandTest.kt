@@ -118,6 +118,20 @@ class MountCommandTest : StringSpec({
         verify(exactly = 0) { fixture.sessions.spawn(any(), any(), any(), any()) }
     }
 
+    "exit is a self-only dismount and a repeat does not remove a parked vehicle" {
+        val f = commandFixture(catalog)
+        every { f.sessions.isRiding(f.playerId) } returnsMany listOf(true, false)
+        f.command.onCommand(f.player, f.bukkitCommand, "mount", arrayOf("exit", "Other")) shouldBe true
+        f.command.onCommand(f.console, f.bukkitCommand, "mount", arrayOf("exit")) shouldBe true
+        verify(exactly = 0) { f.sessions.remove(any(), any()) }
+        f.command.onCommand(f.player, f.bukkitCommand, "mount", arrayOf("EXIT")) shouldBe true
+        verify(exactly = 1) { f.sessions.remove(f.playerId, MountRemovalReason.DISMOUNTED) }
+        f.command.onCommand(f.player, f.bukkitCommand, "mount", arrayOf("exit")) shouldBe true
+        verify(exactly = 1) { f.sessions.remove(any(), any()) }
+        verify(exactly = 0) { f.ownership.resolveUniqueId(any()) }
+        f.command.onTabComplete(f.console, f.bukkitCommand, "mount", arrayOf("ex")) shouldBe emptyList()
+    }
+
     "service subcommands route to distinct menus" {
         val fixture = commandFixture(catalog)
         fixture.command.onCommand(fixture.player, fixture.bukkitCommand, "mount", arrayOf("shop"))
@@ -192,7 +206,7 @@ class MountCommandTest : StringSpec({
         fixture.command.onCommand(fixture.player, fixture.bukkitCommand, "mount", arrayOf("admin", "grant-all", "Rider"))
         verify(exactly = 0) { fixture.ownership.grantAll(any(), any()) }
         fixture.command.onTabComplete(fixture.player, fixture.bukkitCommand, "mount", arrayOf(""))
-            .shouldContainExactly("help", "menu", "owned", "pack", "shop", "trade", "upgrades", "view")
+            .shouldContainExactly("exit", "help", "menu", "owned", "pack", "shop", "trade", "upgrades", "view")
     }
 
     "admin can grant and revoke levels, skins, glow and abilities" {
@@ -235,7 +249,7 @@ class MountCommandTest : StringSpec({
         val fixture = commandFixture(MountCatalog(listOf(specialMount)), admin = true)
 
         fixture.command.onTabComplete(fixture.player, fixture.bukkitCommand, "mount", arrayOf(""))
-            .shouldContainExactly("admin", "help", "menu", "owned", "pack", "shop", "trade", "upgrades", "view")
+            .shouldContainExactly("admin", "exit", "help", "menu", "owned", "pack", "shop", "trade", "upgrades", "view")
         fixture.command.onTabComplete(fixture.player, fixture.bukkitCommand, "mount", arrayOf("admin", ""))
             .shouldContainExactly("grant", "grant-all", "help", "revoke", "revoke-all", "summon")
         fixture.command.onTabComplete(fixture.player, fixture.bukkitCommand, "mount", arrayOf("admin", "grant", ""))

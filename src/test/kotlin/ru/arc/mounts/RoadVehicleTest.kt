@@ -8,6 +8,7 @@ import io.mockk.mockk
 import io.mockk.verify
 import org.bukkit.Location
 import org.bukkit.Server
+import org.bukkit.SoundCategory
 import org.bukkit.World
 import org.bukkit.attribute.Attribute
 import org.bukkit.attribute.AttributeInstance
@@ -35,6 +36,18 @@ import java.util.function.Consumer
 import java.util.logging.Logger
 
 class RoadVehicleTest : StringSpec({
+    "front wheels follow the assisted turn across north and keep manual steering in reverse" {
+        val start = RoadDrive(177f, 1.0)
+        val bend = RoadDrive(-176.5f, 1.0)
+        start.wheelTurnTo(bend, bike = true) shouldBe .5f
+        bend.wheelTurnTo(start, bike = true) shouldBe -.5f
+        start.wheelTurnTo(bend.copy(speed = -.3), bike = true) shouldBe -.5f
+        start.wheelTurnTo(bend.copy(speed = 0.0), bike = true) shouldBe 0f
+        start.wheelTurnTo(bend.copy(speed = -.3, steering = .8f), bike = false) shouldBe .8f
+        start.wheelTurnTo(bend.copy(yaw = -155f), bike = false) shouldBe 1f
+        bend.steering shouldBe 0f
+    }
+
     "both drives brake before reversing, steer without strafing and coast to a stop" {
         for (type in RoadVehicle.entries) {
             val timing = MountMotionTiming(Duration.ofMillis(if (type == RoadVehicle.DUCATI) 800 else 1150),
@@ -94,6 +107,9 @@ class RoadVehicleTest : StringSpec({
                 f.handles.size shouldBe count
                 val pig = f.pigs.single()
                 verify { pig.isInvisible = true; pig.isSilent = true }
+                verify(exactly = 1) {
+                    f.world.playSound(f.owner, "arc:mounts_${type.id}_start", SoundCategory.NEUTRAL, .52f, 1f)
+                }
                 f.handles.forEach { display ->
                     verify(exactly = 1) { display.attachTo(pig, any<Vector>()) }
                     verify(exactly = 0) { display.teleport(any<Location>()) }
@@ -204,7 +220,7 @@ private class RoadFixture(type: RoadVehicle, failPart: Int = 0) {
     val pigs = mutableListOf<Pig>()
     val controller: MountSessionController
     val parking: RoadParking
-    private val world = mockk<World>(relaxed = true)
+    val world = mockk<World>(relaxed = true)
     val stop = Location(world, 4.0, 64.0, 7.0, 90f, 0f)
     private val definition = MountDefinition(
         id = type.id, movement = MountMovement.WALKING, entityType = "PIG", iconMaterial = "PAPER",
@@ -237,6 +253,7 @@ private class RoadFixture(type: RoadVehicle, failPart: Int = 0) {
         every { config.allowedWorlds } returns emptySet()
         every { config.summonCooldown } returns Duration.ofSeconds(2)
         every { config.doubleSneakWindow } returns Duration.ofMillis(450)
+        every { config.roadDoubleSneakWindow } returns Duration.ofSeconds(1)
         every { config.message(any(), any()) } answers { secondArg() }
         every { world.spawnEntity(any<Location>(), any<EntityType>(), any<CreatureSpawnEvent.SpawnReason>(), any<Consumer<Entity>>()) } answers {
             spawns.add(firstArg<Location>().clone())

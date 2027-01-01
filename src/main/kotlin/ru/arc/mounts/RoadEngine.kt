@@ -3,7 +3,10 @@ package ru.arc.mounts
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-internal data class EngineSound(val cue: String, val volume: Float, val pitch: Float = 1f)
+internal data class EngineSound(val cue: String, val volume: Float, val pitch: Float = 1f, val part: Int = 0) {
+    // Part zero keeps the original event name so the same pack also works with the previous plugin.
+    val sample: String get() = if (part == 0) cue else "${cue}_${'a' + part}"
+}
 
 /**
  * The client cannot bend a playing world sound. Each pull is split at known crank speeds so
@@ -16,6 +19,8 @@ internal class RoadEngine(vehicle: RoadVehicle) {
     private var next = if (bike) 15L else 17L
     private var idling = true
     private var overrunPitch: Float? = null
+    private var idlePart = 0
+    private var drivePart = 0
     var gear = 1
         private set
     var revs = 0f // fraction of the shift point at the end of the current sound
@@ -31,7 +36,13 @@ internal class RoadEngine(vehicle: RoadVehicle) {
         fun play(cue: String, ticks: Int, end: Float, volume: Float, pitch: Float = 1f): EngineSound {
             next = tick + ticks
             revs = end
-            return EngineSound(cue, volume, pitch)
+            // Each segment continues the same long recording, including the wrap back to part zero.
+            val part = when (cue) {
+                "idle" -> idlePart.also { idlePart = (it + 1) % 8 }
+                "drive" -> drivePart.also { drivePart = (it + 1) % 12 }
+                else -> 0
+            }
+            return EngineSound(cue, volume, pitch, part)
         }
 
         // Release in two halves. Tapping the pedal again can catch the engine in gear
@@ -47,7 +58,7 @@ internal class RoadEngine(vehicle: RoadVehicle) {
                 return play("lift", (3 / pitch).roundToInt(), .5f * pitch, .29f, pitch)
             }
             idling = true
-            return play("idle", 10, .16f, .072f)
+            return play("idle", 10, .16f, if (bike) .112f else .082f)
         }
 
         if (travel < 0f) gear = 1
@@ -70,10 +81,10 @@ internal class RoadEngine(vehicle: RoadVehicle) {
             }
         }
 
-        // Exactly one 0.4 s crank loop plus a crossfade, even when played back at a new pitch.
+        // Land on the next 0.4 s slice at a tick boundary, even when pitch changes.
         val ticks = (4.8f / demand).roundToInt().coerceIn(6, 12)
         val pitch = 8f / ticks
-        return play("drive", ticks, .6f * pitch, if (travel < 0f) .19f else .225f, pitch)
+        return play("drive", ticks, .6f * pitch, if (travel < 0f) .17f else .24f, pitch)
     }
 
     private companion object {

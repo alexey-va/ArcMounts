@@ -6,7 +6,7 @@ providers; this plugin consumes those services and owns mount gameplay.
 
 The two immutable Maven coordinates have independent versions:
 
-- Runtime plugin: `ru.ruscrafting:ArcMounts:0.1.27`
+- Runtime plugin: `ru.ruscrafting:ArcMounts:0.1.28`
 - Java API: `ru.ruscrafting.arc:arc-mounts-api:0.1.1`
 
 ARC shades the API at runtime. Add-ons compile against the API and must not
@@ -24,18 +24,24 @@ Owners use the ground category in `/mount`. Both vehicles require the
 matching `arc:mounts` item models and sound events from the server pack.
 
 W accelerates, S brakes and reverses, A/D steer, sprint boosts speed and the
-mouse controls the camera. On a glancing hit, the wheels keep the clear part
-of the movement along the wall. A direct hit still stops the vehicle. Steer
-away under power or back out to clear the bumper.
+mouse controls the camera. With the wheel straight, a clear shoulder lets
+the vehicle bend around a post or wall end and resume its original heading.
+Steering takes over immediately. Glancing contact keeps the free component
+of motion along a wall. A solid wall or closed corner still blocks the ride.
+Steer away under power or back out to clear the bumper.
 
 The automatic gearbox uses actual wheel travel for its sound. Listen for a
 rising pull, a short cut and a lower note after each shift. Lifting the
 throttle or braking lets the engine wind down. Reverse has one ratio. The
 sound does not change acceleration or top speed. Keep the timings in
 `RoadEngine.kt` in sync with `scripts/assets/road_engines.py` in the ops repo.
+Publish the pack with all 58 events before activation. At idle and cruise the
+client plays successive parts of a continuous take attached to the driver.
+The invisible carrier is silent, so clients discard sounds attached to it.
 
-Double-tap sneak on the ground to park for up to
-two minutes within the current ride. Right-click the body to get back in.
+Press and release sneak twice within one second or use `/mount exit`.
+On the ground this parks the vehicle for up to two minutes within the
+current ride. Right-click the body to get back in.
 Right-click the rear or sneak and right-click anywhere on the vehicle to
 open storage. Only the driver has access. A new summon, logout, death, world
 change or chunk unload clears the parked model.

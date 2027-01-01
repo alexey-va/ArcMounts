@@ -8,6 +8,7 @@ admin-session-duration: 10s
 
 controls:
   double-sneak-window: 450ms
+  road-double-sneak-window: 1s
   hint-cooldown: 5s
 
 # This section is read asynchronously every 2 seconds; no ARC reload or re-summon needed.
@@ -406,6 +407,7 @@ messages:
   horse-controls: "<gray>WASD — движение, удерживайте <space> и отпустите — прыжок, двойной <shift> — спешиться"
   flight-controls: "<gray>WASD — движение, <space> — вверх, <shift> — вниз, двойной <shift> — спешиться"
   dismount-hint: "<yellow>Ещё раз <shift> — спешиться"
+  road-dismount-hint: "<yellow>Ещё раз <shift> <gray>или <white>/mount exit"
   passenger-boarded: "<green>Вы заняли пассажирское место. <gray><shift> — спешиться."
   passenger-preparing: "<yellow>Сиденья готовятся. Попробуйте через пару секунд."
   passenger-full: "<yellow>Все пассажирские места заняты."

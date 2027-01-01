@@ -20,7 +20,10 @@ Native production replacement for `Denizen/scripts/activities/rideable_mobs.dsc`
   Skycruiser uses ordinary player flight, with Space ascent and Shift descent.
   Its Phantom is the player's native passenger, a winged companion above the
   pilot. There is no Happy Ghast carrier or teleported follower, and no guest seats.
-  Every mount uses double Shift to dismount; a single Shift never ends the ride.
+  Drivers dismount with two separate Shift presses. Holding Shift counts once.
+  Ducati and Vesta accept the second press for one second by default. Other
+  mounts keep their own gesture window. Drivers can also use `/mount exit`.
+  A grounded road vehicle parks on either exit and keeps its own trunk.
 - Passenger capacity is an inherent catalog feature and needs no ownership node.
   The configured `passenger-seats` count excludes the driver: Camel and Camel
   Husk provide one extra seat, while Ravager and Happy Ghast provide two and

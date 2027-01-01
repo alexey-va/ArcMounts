@@ -16,6 +16,15 @@ internal data class RoadDrive(
             return MotionVector(-sin(radians), 0.0, cos(radians))
         }
 
+    // A bend can turn the chassis without an A/D input. Show that turn on the
+    // front wheels and bike lean, without feeding it into the driver's next input.
+    fun wheelTurnTo(next: RoadDrive, bike: Boolean): Float {
+        if (next.steering != 0f || next.speed == 0.0) return next.steering
+        val delta = (next.yaw - yaw + 180f).mod(360f) - 180f
+        val turn = (delta / if (bike) 13f else 9f).coerceIn(-1f, 1f)
+        return if (next.speed < 0.0) -turn else turn
+    }
+
     fun advance(input: MountInputState, limit: Double, timing: MountMotionTiming, handling: Double): RoadDrive {
         // Use the ordinary mount acceleration, coasting and brake response along the local axle.
         val requested = input.forwardAxis * limit * if (input.forwardAxis < 0) 0.32 else 1.0

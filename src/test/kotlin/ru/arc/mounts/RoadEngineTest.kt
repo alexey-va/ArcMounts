@@ -14,6 +14,28 @@ class RoadEngineTest : StringSpec({
             Duration.ofMillis(if (bike) 350 else 500),
         )
 
+        "$vehicle plays contiguous parts at idle and full throttle without delaying lift" {
+            val engine = RoadEngine(vehicle)
+            fun sequence(name: String, count: Int) =
+                listOf(name) + (1 until count).map { "${name}_${'a' + it}" }
+
+            val idle = (1L..190L).mapNotNull { engine.advance(it, 0f, 0.0)?.sample }
+            val idleLoop = sequence("idle", 8)
+            idle.take(16) shouldBe idleLoop + idleLoop
+
+            val notes = (191L..500L).mapNotNull { tick ->
+                engine.advance(tick, (top * 1.15).toFloat(), 1.0)?.let { tick to it }
+            }
+            val cruise = notes.dropWhile { it.second.cue != "drive" }
+            val driveLoop = sequence("drive", 12)
+            cruise.take(24).map { it.second.sample } shouldBe driveLoop + driveLoop
+            cruise.zipWithNext { (start, sound), (end, _) ->
+                ((end - start) * sound.pitch) shouldBe 8f
+            }
+            val lift = (501L..520L).first { engine.advance(it, .5f, 0.0)?.sample == "lift" }
+            (lift - cruise.last().first <= 8) shouldBe true
+        }
+
         "$vehicle accelerates through distinct ratios, cruises, shifts on sprint and winds down once" {
             val engine = RoadEngine(vehicle)
             var drive = RoadDrive(0f)
