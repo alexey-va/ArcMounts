@@ -158,19 +158,25 @@ class MountModuleConfigTest : StringSpec({
             vehicle.trunkSize shouldBe if (bike) 9 else 27
             val top = mount.level(3)
             val sprint = top.speed * config.walkingSpeedScale * config.sprintMultiplier * top.sprintMultiplier
-            (sprint in (if (bike) 1.03..config.maximumSpeedBlocksPerTick else 0.95..0.98)) shouldBe true
+            (sprint in (if (bike) 1.65..1.66 else 1.43..1.44)) shouldBe true
+            (sprint < config.maximumVehicleSpeedBlocksPerTick) shouldBe true
         }
     }
 
     "the jet and submarine use the matching movement, fixed carrier, payload and speeds" {
-        val catalog = bundledConfig("craft").catalog()
+        val config = bundledConfig("craft")
+        config.maximumSpeedBlocksPerTick shouldBe 1.05
+        config.maximumVehicleSpeedBlocksPerTick shouldBe 3.4
+        config.maximumVerticalSpeed shouldBe .65
+        config.jetMaximumVerticalSpeed shouldBe 1.3
+        val catalog = config.catalog()
         val jet = checkNotNull(catalog["jet"])
         jet.vehicle shouldBe Craft.JET
         jet.movement shouldBe MountMovement.FLYING
         jet.entityType shouldBe "PIG"
         jet.appearance.scale shouldBe 1.289208633
         jet.rarity shouldBe MountRarity.LEGENDARY
-        jet.levels.map(MountLevelDefinition::speed) shouldBe listOf(1.38, 1.53, 1.66)
+        jet.levels.map(MountLevelDefinition::speed) shouldBe listOf(3.0, 3.95, 5.1)
         Craft.JET.trunkSize shouldBe 18
 
         val sub = checkNotNull(catalog["submarine"])
@@ -179,7 +185,7 @@ class MountModuleConfigTest : StringSpec({
         sub.entityType shouldBe "DOLPHIN"
         sub.appearance.scale shouldBe 1.833333333
         sub.rarity shouldBe MountRarity.EPIC
-        sub.levels.map(MountLevelDefinition::speed) shouldBe listOf(1.15, 1.49, 1.86)
+        sub.levels.map(MountLevelDefinition::speed) shouldBe listOf(1.75, 2.24, 2.7)
         Craft.SUBMARINE.trunkSize shouldBe 27
 
         for (mount in listOf(jet, sub)) {
@@ -354,7 +360,7 @@ class MountModuleConfigTest : StringSpec({
             val final = mount.level(3)
             val blocksPerTick =
                 (final.speed * scale * config.sprintMultiplier * final.sprintMultiplier)
-                    .coerceAtMost(config.maximumSpeedBlocksPerTick)
+                    .coerceAtMost(if (mount.vehicle != null) config.maximumVehicleSpeedBlocksPerTick else config.maximumSpeedBlocksPerTick)
             blocksPerTick * 20.0 >= 19.0
         } shouldBe true
         catalog.all.filter { it.movement == MountMovement.FLYING }.mapNotNull { it.price(1) }
@@ -855,6 +861,9 @@ class MountModuleConfigTest : StringSpec({
         )
 
         val config = MountModuleConfig.load(dataPath)
+        // The module loader merges missing vehicle limits from the bundled defaults.
+        config.maximumVehicleSpeedBlocksPerTick shouldBe 3.4
+        config.jetMaximumVerticalSpeed shouldBe 1.3
         val timing = checkNotNull(config.catalog()["test_bee"]).motion.resolve(config.motionTiming)
 
         timing shouldBe

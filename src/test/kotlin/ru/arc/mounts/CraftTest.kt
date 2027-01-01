@@ -17,6 +17,18 @@ import java.time.Duration
 import kotlin.math.abs
 
 class CraftTest : StringSpec({
+    "a turn across north banks the visible jet without holding the rudder" {
+        val jet = CraftGeometry(Craft.JET)
+        val before = CraftDrive(177f, 3.2)
+        val turn = before.copy(yaw = -174f)
+        jet.bankTarget(before, turn, 3.2) shouldBe .24f
+        jet.bankTarget(turn, before, 3.2) shouldBe -.24f
+        jet.bankTarget(turn, turn, 3.2) shouldBe 0f
+        jet.bankTarget(before, turn, 0.0) shouldBe 0f
+        jet.bankTarget(before, turn.copy(rudder = 1f), 3.2) shouldBe .64f
+        turn.rudder shouldBe 0f
+    }
+
     "level flight, independent lift and a dive share one bounded speed budget" {
         for (craft in Craft.entries) {
             var drive = CraftDrive(0f)
@@ -178,6 +190,228 @@ class CraftTest : StringSpec({
         }
     }
 
+    "an off-course block inside the broad phase does not steer a jet on a clear diagonal" {
+        MockBukkitTestRuntime.open().use {
+            val track = CraftTrack(Craft.JET)
+            track.at.y = 63.70
+            track.solid = BoundingBox(4.0, 65.0, 1.0, 5.0, 66.0, 2.0)
+            val drive = CraftDrive(-45f, 3.22575)
+            val (course, displacement) = track.hull.move(track.at, drive, drive, drive.speed, 352.0, true)
+            course shouldBe drive
+            displacement shouldBe drive.velocity(drive.speed)
+        }
+    }
+
+    "holding thrust steers the whole craft along a solid wall without repeated stops" {
+        MockBukkitTestRuntime.open().use {
+            for (craft in Craft.entries) for (yaw in listOf(0f, -32f)) {
+                val track = CraftTrack(craft)
+                val limit = if (craft == Craft.JET) 3.4 else 1.4
+                track.water = { _, _, _ -> craft == Craft.SUBMARINE }
+                track.solid = BoundingBox(-90.0, 62.0, 2.85, 90.0, 69.0, 3.0)
+                var drive = CraftDrive(yaw, limit)
+                repeat(15) {
+                    val next = drive.advance(craft, MountInputState(forward = true), 0f, false, limit,
+                        MountMotionTiming(Duration.ofMillis(1200), Duration.ofMillis(720), Duration.ofMillis(800)),
+                        1.0, .65, .75)
+                    val (turned, travel) = track.hull.move(track.at, drive, next, limit, 352.0, assist = true)
+                    (abs(turned.yaw - drive.yaw) <= 12.01) shouldBe true
+                    turned.rudder shouldBe 0f
+                    (travel.horizontalLength > .01 && travel.length <= limit + 1e-6) shouldBe true
+                    turned.speed shouldBe (travel.horizontalLength plusOrMinus .00001)
+                    if (yaw < 0f) (travel.x > 0) shouldBe true
+                    track.at.add(travel.x, travel.y, travel.z)
+                    track.hull.fits(track.at, turned.yaw) shouldBe true
+                    drive = turned
+                }
+                abs(drive.yaw) shouldBe 90f
+                (abs(track.at.x) > limit * 5) shouldBe true
+            }
+        }
+    }
+
+    "a boosted craft bends around one post then resumes the original heading" {
+        MockBukkitTestRuntime.open().use {
+            for (craft in Craft.entries) {
+                val track = CraftTrack(craft)
+                val limit = if (craft == Craft.JET) 3.4 else 1.4
+                every { track.border.size } returns 1000.0
+                track.at.z = 94.815 - limit * 5
+                track.water = { _, _, _ -> craft == Craft.SUBMARINE }
+                track.solid = BoundingBox(-.5, 62.0, 100.0, .5, 69.0, 101.0)
+                var drive = CraftDrive(0f, limit)
+                var turned = false
+                repeat(22) {
+                    val (next, step) = track.hull.move(track.at, drive, drive, limit, 352.0, true)
+                    (abs(next.yaw - drive.yaw) <= 9.01) shouldBe true
+                    (step.z > limit * .75) shouldBe true
+                    (step.length <= limit + 1e-6) shouldBe true
+                    if (abs(next.yaw) > 1f) turned = true
+                    track.at.add(step.x, step.y, step.z)
+                    track.hull.fits(track.at, next.yaw) shouldBe true
+                    drive = next
+                }
+                turned shouldBe true
+                drive.yaw shouldBe 0f
+                (abs(track.at.x) in 1.4..6.0 && track.at.z > 110) shouldBe true
+            }
+        }
+    }
+
+    "a close post with a blocked left lane leaves room for the wing and the pilot can take over" {
+        MockBukkitTestRuntime.open().use {
+            val track = CraftTrack(Craft.JET)
+            every { track.border.size } returns 1000.0
+            track.at.z = 94.815
+            track.solid = BoundingBox(-.5, 62.0, 100.0, .5, 69.0, 101.0)
+            track.sides = listOf(BoundingBox(-8.0, 62.0, 85.0, -2.78, 69.0, 105.0))
+            var drive = CraftDrive(0f, 3.4)
+            repeat(12) {
+                val (next, step) = track.hull.move(track.at, drive, drive.copy(speed = 3.4), 3.4, 352.0, true)
+                if (it == 0) (step.x > 0 && step.z > 0) shouldBe true
+                (step.horizontalLength > .01) shouldBe true
+                track.at.add(step.x, step.y, step.z)
+                track.hull.fits(track.at, next.yaw) shouldBe true
+                drive = next
+            }
+            drive.yaw shouldBe 0f
+            (track.at.z > 110 && track.at.x in 3.2..6.0) shouldBe true
+            track.at.x = 0.0
+            track.at.z = 84.0
+            track.sides = emptyList()
+            val turn = track.hull.move(track.at, drive, drive, 3.4, 352.0, true).drive
+            (turn.yaw != 0f) shouldBe true
+            val manual = turn.copy(yaw = turn.yaw - 3f, rudder = -.5f)
+            track.hull.move(track.at, turn, manual, 3.4, 352.0).drive shouldBe manual
+            track.solid = null
+            val released = manual.copy(rudder = 0f)
+            track.hull.move(track.at, manual, released, 3.4, 352.0, true).drive shouldBe released
+        }
+    }
+
+    "the outer lights and tailplanes have clearance checks and an open course costs no extra scans" {
+        MockBukkitTestRuntime.open().use {
+            val track = CraftTrack(Craft.JET)
+            for ((x, z) in listOf(2.65 to -1.87, 1.77 to -3.70)) for (sign in listOf(-1, 1)) {
+                track.solid = BoundingBox(x * sign - .01, 65.0, z - .01, x * sign + .01, 65.18, z + .01)
+                track.hull.fits(track.at, 0f) shouldBe false
+            }
+            var calls = 0
+            every { track.world.hasCollisionsIn(any()) } answers { calls++; false }
+            val drive = CraftDrive(0f, 3.4)
+            val straight = track.hull.move(track.at, drive, drive, 3.4, 352.0)
+            val baseline = calls
+            calls = 0
+            track.hull.move(track.at, drive, drive, 3.4, 352.0, true) shouldBe straight
+            calls shouldBe baseline
+        }
+    }
+
+    "a boosted craft cannot cross a single cell of the wrong fluid between valid endpoints" {
+        MockBukkitTestRuntime.open().use {
+            for (craft in Craft.entries) {
+                val track = CraftTrack(craft)
+                val limit = if (craft == Craft.JET) 3.4 else 1.4
+                track.at.z = .85
+                track.water = { _, _, z -> (z == 1) == (craft == Craft.JET) }
+                val drive = CraftDrive(0f, limit)
+                track.hull.move(track.at, drive, drive, limit, 352.0).velocity shouldBe MotionVector.ZERO
+                val shore = track.hull.move(track.at, drive, drive, limit, 352.0, assist = true)
+                shore.velocity.z shouldBe 0.0
+                (abs(shore.velocity.x) > .1 && abs(shore.drive.yaw) > 0) shouldBe true
+
+                // Only .01 of a block in the wrong cell on a diagonal.
+                track.at.x = .86
+                track.water = { x, _, z -> (x == 1 && z == 0) == (craft == Craft.JET) }
+                val diagonal = drive.copy(yaw = -45f)
+                val slide = track.hull.move(track.at, diagonal, diagonal, limit, 352.0).velocity
+                slide.x shouldBe 0.0
+                (slide.z > .9) shouldBe true
+            }
+        }
+    }
+
+    "the jet takes the open side, yields to manual steering and stays put in a blind alley" {
+        MockBukkitTestRuntime.open().use {
+            val track = CraftTrack(Craft.JET)
+            track.solid = BoundingBox(-90.0, 62.0, 2.85, 90.0, 69.0, 3.0)
+            val left = BoundingBox(-3.0, 62.0, -6.0, -2.71, 69.0, 6.0)
+            val right = BoundingBox(2.71, 62.0, -6.0, 3.0, 69.0, 6.0)
+            track.sides = listOf(left, right)
+            val straight = CraftDrive(0f, 3.4)
+            track.hull.move(track.at, straight, straight, 3.4, 352.0, true).velocity shouldBe MotionVector.ZERO
+            // A short first step fits to the left but the exit is on the right.
+            track.sides = listOf(left.clone().shift(-.8, 0.0, 0.0))
+            val tilted = CraftDrive(2f, 3.4)
+            (track.hull.move(track.at, tilted, tilted, 3.4, 352.0, true).velocity.x > 0) shouldBe true
+            track.hull.move(track.at, straight, straight.copy(speed = -.4), 3.4, 352.0).velocity.z shouldBe -.4
+            track.sides = listOf(left)
+            var drive = straight
+            repeat(3) {
+                val motion = track.hull.move(track.at, drive, drive, 3.4, 352.0, true)
+                (motion.velocity.x > 0) shouldBe true
+                track.at.add(motion.velocity.x, 0.0, motion.velocity.z)
+                track.hull.fits(track.at, motion.drive.yaw) shouldBe true
+                drive = motion.drive
+            }
+            (drive.yaw < 0) shouldBe true
+            track.solid = null
+            val manual = drive.copy(yaw = drive.yaw + 4f, rudder = .7f)
+            track.hull.move(track.at, drive, manual, 3.4, 352.0).drive shouldBe manual
+            val level = manual.copy(rudder = 0f)
+            track.hull.move(track.at, manual, level, 3.4, 352.0, true).drive shouldBe level
+        }
+    }
+
+    "a wing pressed against the wall clears it before turning and a northbound turn wraps at 180" {
+        MockBukkitTestRuntime.open().use {
+            val track = CraftTrack(Craft.JET)
+            track.solid = BoundingBox(-90.0, 62.0, 1.95, 90.0, 69.0, 2.0)
+            var drive = CraftDrive(-70f, 3.4)
+            repeat(6) {
+                val motion = track.hull.move(track.at, drive, drive, 3.4, 352.0, true)
+                (motion.velocity.x > 2.9) shouldBe true
+                for (i in 0..4) {
+                    val t = i / 4.0
+                    val pose = track.at.clone().add(motion.velocity.x * t, 0.0, motion.velocity.z * t)
+                    track.hull.fits(pose, drive.yaw + (motion.drive.yaw - drive.yaw) * t.toFloat()) shouldBe true
+                }
+                track.at.add(motion.velocity.x, 0.0, motion.velocity.z)
+                drive = motion.drive
+            }
+            drive.yaw shouldBe -90f
+            track.at.x = 0.0
+            track.solid = BoundingBox(-3.0, 62.0, -50.0, -2.75, 69.0, 50.0)
+            val north = CraftDrive(175f, 3.4)
+            val aligned = track.hull.move(track.at, north, north, 3.4, 352.0, true)
+            aligned.drive.yaw shouldBe -180f
+            (aligned.velocity.z < -3.3) shouldBe true
+        }
+    }
+
+    "a thin step under a wheel, unloaded chunks, height and the border constrain assisted flight" {
+        MockBukkitTestRuntime.open().use {
+            val track = CraftTrack(Craft.JET)
+            val drive = CraftDrive(0f, 3.4, .5)
+            track.solid = BoundingBox(-.9, 64.12, -.2, -.8, 64.43, -.19)
+            val hit = track.hull.move(track.at, drive, drive, 3.4, 64.125, true)
+            hit.velocity.z shouldBe 0.0
+            hit.velocity.y shouldBe .125
+            track.solid = null
+            track.at.z = 13.0
+            every { track.world.isChunkLoaded(any<Int>(), 1) } returns false
+            every { track.world.hasCollisionsIn(match { it.maxZ >= 16 }) } throws AssertionError("loaded a chunk")
+            val edge = CraftTrack(Craft.JET)
+            edge.at.z = 97.0
+            for (scene in listOf(track, edge)) {
+                scene.hull.move(scene.at, drive, drive, 3.4, 352.0) // release assist
+                val motion = scene.hull.move(scene.at, drive, drive, 3.4, 352.0, true)
+                motion.velocity.z shouldBe 0.0
+                (abs(motion.velocity.x) > .1) shouldBe true
+            }
+        }
+    }
+
     "each extended wheel clears its own piece of runway and detects a raised half slab" {
         MockBukkitTestRuntime.open().use {
             val runway = CraftTrack(Craft.JET)
@@ -234,6 +468,7 @@ private class CraftTrack(craft: Craft) {
     val wet = mockk<FluidData>()
     private val dry = mockk<FluidData>()
     var solid: BoundingBox? = null
+    var sides = emptyList<BoundingBox>()
     var water: (Int, Int, Int) -> Boolean = { _, _, _ -> false }
 
     init {
@@ -244,7 +479,10 @@ private class CraftTrack(craft: Craft) {
         every { border.center } returns Location(world, 0.0, 0.0, 0.0)
         every { border.size } returns 200.0
         every { border.isInside(any<Location>()) } returns true
-        every { world.hasCollisionsIn(any()) } answers { solid?.overlaps(firstArg<BoundingBox>()) ?: false }
+        every { world.hasCollisionsIn(any()) } answers {
+            val box = firstArg<BoundingBox>()
+            solid?.overlaps(box) == true || sides.any { it.overlaps(box) }
+        }
         every { wet.fluidType } returns Fluid.WATER
         every { wet.computeHeight(any()) } returns 1f
         every { dry.fluidType } returns Fluid.EMPTY

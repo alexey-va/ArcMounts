@@ -89,7 +89,7 @@ internal class RoadEngine(vehicle: RoadVehicle) {
 
     private companion object {
         // Blocks per tick at the shift point, independent of level and sprint toggles.
-        val BIKE_SPEEDS = floatArrayOf(.26f, .41f, .642f, .978f, 1.43f)
-        val CAR_SPEEDS = floatArrayOf(.352f, .556f, .90f, 1.35f)
+        val BIKE_SPEEDS = floatArrayOf(.414f, .653f, 1.023f, 1.558f, 2.278f)
+        val CAR_SPEEDS = floatArrayOf(.528f, .834f, 1.35f, 2.025f)
     }
 }

@@ -17,7 +17,8 @@ internal val VehiclePart.wheel get() = name == "front" || name == "rear" || name
 internal class RoadGeometry(val vehicle: RoadVehicle) {
     // Each ride owns its geometry. A fresh summon (including remount) starts without a turn.
     var bypass: RoadBypass? = null
-    var stoppedAgainst = 0.0
+    var wallCourse: RoadTurn? = null
+    var retryTicks = 0
     val bike = vehicle == RoadVehicle.DUCATI
     val scale = if (bike) 1f else 2f
     val radius = if (bike) .36f else .397f
@@ -62,31 +63,75 @@ internal class RoadGeometry(val vehicle: RoadVehicle) {
 
     // The carrier is deliberately narrow to set the seat height. Check both ends of the vehicle
     // as well, leaving the bottom block to Paper's own step and slab handling.
-    @JvmOverloads
-    fun fits(at: Location, yaw: Float, preview: Double = 0.0): Boolean {
-        val world = at.world
-        for (z in zones) {
-            val box = bounds(at, yaw, z)
-            if (preview != 0.0 && z == leadingZone(preview)) {
-                box.union(bounds(at, yaw, z + preview.toFloat())).expand(shoulder, 0.0, shoulder)
-            }
-            if (!world.clearRoadBox(box)) return false
-        }
-        return true
+    fun fits(at: Location, yaw: Float): Boolean {
+        val space = VehicleClearance(at.world)
+        return zones.all { space.clear(bounds(at, yaw, it)) }
     }
 
-    fun fitsSweep(from: Location, yaw: Float, to: Location, straight: Float, turn: Float = straight) = zones.all { z ->
-        // Rotation takes effect before Paper integrates the impending velocity.
-        val box = bounds(from, yaw, z).union(bounds(to, straight, z))
-        if (turn != yaw) box.union(bounds(from, turn, z))
-        if (turn != straight) box.union(bounds(to, turn, z)).expand(shoulder, 0.0, shoulder)
-        if (from.world.clearRoadBox(box)) return@all true
-        if (turn != straight || from.x == to.x || from.z == to.z) return@all false
-        // The enclosing box includes two empty corners on a diagonal. Keep
-        // the in-place rotation check, then narrow only the rejected sweep.
-        val rotated = bounds(from, turn, z)
-        if (turn != yaw && !from.world.clearRoadBox(bounds(from, yaw, z).union(rotated))) return@all false
-        from.world.clearRoadPath(rotated, to.x - from.x, to.z - from.z)
+    fun fitsSweep(
+        from: Location, yaw: Float, to: Location, straight: Float, turn: Float = straight, preview: Double = 0.0,
+    ): Boolean {
+        val space = VehicleClearance(from.world)
+        for (z in zones) {
+            // Rotation takes effect before Paper integrates the impending velocity.
+            val box = bounds(from, yaw, z).union(bounds(to, straight, z))
+            if (turn != yaw) box.union(bounds(from, turn, z))
+            if (turn != straight) box.union(bounds(to, turn, z)).expand(shoulder, 0.0, shoulder)
+            if (preview != 0.0 && z == leadingZone(preview)) {
+                box.union(bounds(to, straight, z + preview.toFloat())).expand(shoulder, 0.0, shoulder)
+            }
+            if (!space.inside(box)) return false
+            if (from.world.clearRoadBox(box)) continue
+            if (preview != 0.0 || turn != straight || from.x == to.x || from.z == to.z) return false
+            // The enclosing box includes two empty corners on a diagonal. Keep
+            // the in-place rotation check, then narrow only the rejected sweep.
+            val rotated = bounds(from, turn, z)
+            if (turn != yaw && !from.world.clearRoadBox(bounds(from, yaw, z).union(rotated))) return false
+            if (!from.world.clearRoadPath(rotated, to.x - from.x, to.z - from.z)) return false
+        }
+        return stepClear(from, to, turn)
+    }
+
+    val carrierRadius = if (bike) .472 else .226
+
+    // Paper can raise the carrier a full block AFTER this tick's velocity is applied.
+    // Probe the carrier and the leading wheel. If there is no headroom on the step,
+    // start the turn before the wheel sinks into the side of the block.
+    private fun stepClear(from: Location, to: Location, yaw: Float): Boolean {
+        val r = carrierRadius
+        val world = from.world
+        val dx = to.x - from.x
+        val dz = to.z - from.z
+        val footprint = BoundingBox(from.x - r, from.y + .01, from.z - r, from.x + r, from.y + 1.0, from.z + r)
+        val feet = footprint.clone().expandDirectional(dx, 0.0, dz)
+        val axis = RoadDrive(yaw).forward
+        val forward = dx * axis.x + dz * axis.z
+        val wheel = if (bike && forward > 0.0) {
+            val x = to.x + .88 * axis.x
+            val z = to.z + .88 * axis.z
+            BoundingBox(x - .36, feet.minY, z - .36, x + .36, feet.maxY, z + .36)
+        } else null
+        val probe = if (wheel != null) feet.clone().union(wheel) else feet
+        if (!world.loaded(probe)) return false
+        if (!world.hasCollisionsIn(probe)) return true
+        fun raisedFits(lift: Double) = zones.all { z ->
+            val top = bounds(to, yaw, z).union(bounds(from, yaw, z))
+            world.clearRoadBox(top.shift(0.0, lift, 0.0))
+        }
+        if (raisedFits(1.0)) return true
+        // Discard the empty corners of the broad phase before measuring the rise.
+        val carrierHit = !world.clearRoadPath(footprint, dx, dz, splits = 6)
+        val wheelHit = wheel != null && world.hasCollisionsIn(wheel)
+        if (!carrierHit && !wheelHit) return true
+        // Slabs, snow and other partial steps need less clearance than a block.
+        var lower = 0
+        var upper = 16
+        repeat(4) {
+            val mid = (lower + upper) / 2
+            val band = probe.clone().resize(probe.minX, from.y + mid / 16.0, probe.minZ, probe.maxX, probe.maxY, probe.maxZ)
+            if (world.hasCollisionsIn(band)) lower = mid else upper = mid
+        }
+        return upper < 16 && raisedFits(upper / 16.0)
     }
 
     fun transform(
@@ -154,7 +199,9 @@ internal class RoadVehicleModel(
         if (changed) handles.forEach { (part, handle) -> handle.transformation = pose(part) }
 
         val gas = input.forwardAxis != 0.0
-        engine.advance(tick, rolled, input.forwardAxis)?.let { playEngine(driver, it) }
+        // Cap spoke rotation below half a revolution per tick for client interpolation.
+        // The gearbox still needs the full measured distance at the higher road speeds.
+        engine.advance(tick, travel.toFloat(), input.forwardAxis)?.let { playEngine(driver, it) }
         if (geometry.bike && throttling && !gas && rolled > .65f) {
             for (x in listOf(-.265f, .265f)) {
                 val tail = geometry.offset(x, .36f, -.59f, drive.yaw, bank)

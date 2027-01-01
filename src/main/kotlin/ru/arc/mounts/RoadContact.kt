@@ -1,7 +1,6 @@
 package ru.arc.mounts
 
 import org.bukkit.Location
-import org.bukkit.World
 import org.bukkit.util.BoundingBox
 import kotlin.math.abs
 import kotlin.math.asin
@@ -16,45 +15,153 @@ internal class RoadBypass(val yaw: Float, val forward: Boolean, val shift: Doubl
     var travelled = 0.0
 }
 
-internal fun RoadGeometry.constrainRoadMotion(at: Location, current: RoadDrive, desired: RoadDrive): RoadMotion {
+internal class RoadTurn(val tangent: MotionVector, var sliding: Boolean = false)
+
+internal fun RoadGeometry.constrainRoadMotion(
+    at: Location, current: RoadDrive, desired: RoadDrive, input: MountInputState,
+): RoadMotion {
     val turn = bypass
+    val course = wallCourse
+    val retry = retryTicks
     bypass = null
-    val stopped = stoppedAgainst
-    stoppedAgainst = 0.0
+    wallCourse = null
+    retryTicks = 0
     if (desired.speed == 0.0) return RoadMotion(desired, MotionVector.ZERO)
-    if (desired.steering == 0f && desired.yaw == current.yaw) {
-        // Holding the same throttle into a wall only needs the original direct
-        // check. Releasing it, reversing or steering allows a fresh approach.
-        if (current.speed == 0.0 && stopped * desired.speed > 0) {
-            val direct = slideRoadMotion(at, current, desired)
-            if (direct.drive.speed == 0.0) stoppedAgainst = desired.speed
-            return direct
-        }
-        if (turn != null && turn.forward == (desired.speed > 0)) {
-            val straight = desired.copy(yaw = turn.yaw)
-            follow(at, current, straight, turn)?.let { return it }
-            // If the shoulder changed mid-turn, unwind at the same steering rate.
-            // Keep checking both ground and body before resuming held throttle.
-            if (turn.travelled < turn.length) {
-                turn.travelled = turn.length
-                follow(at, current, straight, turn)?.let { return it }
-            }
-            bypass = turn
+    if (input.left || input.right || desired.steering != 0f || desired.yaw != current.yaw) {
+        return slideRoadMotion(at, current, desired)
+    }
+    // Releasing W removes thrust, not inertia. Continue coasting on the safe
+    // tangent instead of redirecting the last few ticks back into the step.
+    val coasting = !input.forward && !input.backward && course?.sliding == true
+    if (!coasting && input.forwardAxis * desired.speed <= 0.0) return slideRoadMotion(at, current, desired)
+    if (desired.speed > 0.0 && course != null) {
+        // Never hand an automatically chosen heading back to unrestricted
+        // motion at the edge of a bridge. A/D, braking or releasing W frees it.
+        if (!hasShoulder(at, course.tangent, maxOf(1.0, desired.speed))) {
+            if (!coasting) wallCourse = course
             return RoadMotion(current.copy(speed = 0.0), MotionVector.ZERO)
         }
-        // A little over a third of a second at speed, with room for a gradual turn at a crawl.
-        val distance = maxOf(abs(desired.speed) * 7.0, 4.0 + 2.0 * clearance)
-        val wanted = desired.forward * desired.speed
-        val next = at.clone().add(wanted.x, 0.0, wanted.z)
-        // Extend just the leading clearance check. An empty road still costs three boxes.
-        if (fits(next, desired.yaw, distance.withSign(desired.speed))) return RoadMotion(desired, wanted)
-        val direct = slideRoadMotion(at, current, desired)
-        if (direct.velocity != wanted && direct.velocity != MotionVector.ZERO) return direct
-        startBypass(at, current, desired, distance)?.let { return it }
-        if (direct.drive.speed == 0.0) stoppedAgainst = desired.speed
+        followWall(at, current, desired, course)?.let { return it }
+        // A second wall may offer another supported exit. Never fall through
+        // to an untested lateral slide when the outside wheel has lost ground.
+        if (!coasting) {
+            startWallTurn(at, current, desired, slideRoadMotion(at, current, desired))?.let { return it }
+            wallCourse = course
+        }
+        return RoadMotion(current.copy(speed = 0.0), MotionVector.ZERO)
+    }
+    if (turn != null && turn.forward == (desired.speed > 0)) {
+        val straight = desired.copy(yaw = turn.yaw)
+        follow(at, current, straight, turn)?.let { return it }
+        // Unwind at the usual rate if the shoulder has changed. A failed
+        // manoeuvre must not permanently consume every subsequent input.
+        turn.travelled = turn.length
+        follow(at, current, straight, turn)?.let { return it }
+    }
+    val wanted = desired.forward * desired.speed
+    val next = at.clone().add(wanted.x, 0.0, wanted.z)
+    val distance = maxOf(abs(desired.speed) * 7.0, 4.0 + 2.0 * clearance)
+    if (fitsSweep(at, current.yaw, next, desired.yaw, preview = distance.withSign(desired.speed))) {
+        return RoadMotion(desired, wanted)
+    }
+    val direct = slideRoadMotion(at, current, desired)
+    if (retry > 0 && current.speed == 0.0 && direct.drive.speed == 0.0) {
+        retryTicks = retry - 1
         return direct
     }
-    return slideRoadMotion(at, current, desired)
+    // A post has a reachable far edge. Take the small S bend and keep the original road.
+    if (direct.velocity == wanted || direct.velocity == MotionVector.ZERO) {
+        startBypass(at, current, desired, distance)?.let { return it }
+    }
+    if (desired.speed > 0.0) {
+        startWallTurn(at, current, desired, direct)?.let { return it }
+    }
+    if (direct.drive.speed == 0.0) retryTicks = 5
+    return direct
+}
+
+/** Once a long wall is confirmed, turn the actual chassis onto the open axis.
+ *  Braking or using the handlebars cancels the course immediately. */
+private fun RoadGeometry.startWallTurn(
+    at: Location, current: RoadDrive, drive: RoadDrive, direct: RoadMotion,
+): RoadMotion? {
+    val axis = drive.forward
+    val wanted = axis * drive.speed
+    // Allow room for the first few degrees of the arc, even at full throttle.
+    val look = if (direct.velocity == wanted) drive.copy(speed = drive.speed * 3.2) else drive
+    val blocked = if (look == drive) direct else slideRoadMotion(at, current, look)
+    if (blocked.velocity == axis * look.speed) return null
+    val contact = at.clone().add(axis.x * look.speed, 0.0, axis.z * look.speed)
+    if (!at.world.loaded(leadingBox(contact, look))) return null
+
+    val projection = blocked.velocity
+    val alongX = if (projection.horizontalLength > 1e-6) abs(projection.x) > abs(projection.z) else abs(axis.z) >= abs(axis.x)
+    val along = if (alongX) MotionVector(1.0.withSign(axis.x), 0.0, 0.0) else MotionVector(0.0, 0.0, 1.0.withSign(axis.z))
+    // A one-tick brush at the very end of a fence should not take the wheel.
+    if (projection.horizontalLength > .65 * look.speed) {
+        val past = at.clone().add(along.x * 2.75, 0.0, along.z * 2.75)
+        if (fitsSweep(past, drive.yaw, past.clone().add(wanted.x, 0.0, wanted.z), drive.yaw)) return null
+    }
+    fun begin(side: MotionVector): RoadMotion? {
+        val room = maxOf(2.0, drive.speed * 1.5)
+        val exit = at.clone().add(side.x * room, 0.0, side.z * room)
+        if (!fitsSweep(at, current.yaw, exit, current.yaw) || !hasShoulder(at, side, room)) return null
+        return followWall(at, current, drive, RoadTurn(side))
+    }
+    return begin(along) ?: if (projection.horizontalLength < .45 * look.speed) begin(along * -1.0) else null
+}
+
+private fun RoadGeometry.followWall(
+    at: Location, current: RoadDrive, drive: RoadDrive, turn: RoadTurn,
+): RoadMotion? {
+    val side = turn.tangent
+    val time = if (bike) BIKE_TURN else CAR_TURN
+    val yaw = MountMotion.facingYaw(side, current.yaw, time, 1.0)
+    val heading = drive.copy(yaw = yaw)
+    val axis = heading.forward
+    val across = MotionVector(axis.z, 0.0, -axis.x)
+    val distance = drive.speed
+    fun attempt(travel: MotionVector, steer: RoadDrive = heading): RoadMotion? {
+        val end = at.clone().add(travel.x, 0.0, travel.z)
+        if (!fitsSweep(at, current.yaw, end, steer.yaw)) return null
+        val outside = if (across.x * side.x + across.z * side.z < 0) -1 else 1
+        if (!supported(end, leadingBox(end, steer), across, outside)) return null
+        if (steer.yaw != MountMotion.facingYaw(side, steer.yaw, time, 1.0) ||
+            !hasShoulder(end, side, maxOf(2.0, distance * 1.5))) wallCourse = turn
+        return RoadMotion(steer.copy(speed = travel.horizontalLength), travel)
+    }
+    // Take the arc while there is space. At contact keep tangential momentum
+    // instead of accelerating into the wall or instantly snapping ninety degrees.
+    if (!turn.sliding) attempt(axis * distance)?.let { return it }
+    // Project the impact once. Keep accelerating along the same tangent until
+    // aligned, even if the nose briefly clears the lip of a step mid-turn.
+    val tangent = if (turn.sliding) 1.0 else (axis.x * side.x + axis.z * side.z).coerceIn(.18, 1.0)
+    turn.sliding = true
+    val drift = side * (distance * tangent)
+    attempt(drift)?.let { return it }
+    // The asymmetric driver's seat can put the outside corner in the wall
+    // before Paper moves the carrier. Make a little space, then resume the turn.
+    val away = if (side.x != 0.0) MotionVector(0.0, 0.0, -1.0.withSign(axis.z))
+        else MotionVector(-1.0.withSign(axis.x), 0.0, 0.0)
+    val back = minOf(.18, distance * .5)
+    return attempt(side * minOf(drift.horizontalLength, distance * .8) + away * back, drive)
+}
+
+private val BIKE_TURN = java.time.Duration.ofMillis(375)
+private val CAR_TURN = java.time.Duration.ofMillis(500)
+
+private fun RoadGeometry.hasShoulder(at: Location, side: MotionVector, room: Double): Boolean {
+    var distance = room + if (bike) 0.0 else .9
+    while (distance > 0.0) {
+        if (!at.ground(at.x + side.x * distance, at.z + side.z * distance)) return false
+        distance -= .65
+    }
+    return at.ground(at.x, at.z)
+}
+
+private fun Location.ground(x: Double, z: Double): Boolean {
+    val foot = BoundingBox(x - .04, y - .56, z - .04, x + .04, y - .01, z + .04)
+    return world.loaded(foot) && world.hasCollisionsIn(foot)
 }
 
 private fun RoadGeometry.startBypass(at: Location, current: RoadDrive, drive: RoadDrive, distance: Double): RoadMotion? {
@@ -142,7 +249,7 @@ private fun RoadGeometry.follow(at: Location, current: RoadDrive, drive: RoadDri
             travel = if (abs(lateral) < 1e-9) {
                 constrainVelocity(travel) { it == travel || !fitsLevel(it) }
             } else across * lateral
-            if (!fitsLevel(travel)) return null
+            if (travel == MotionVector.ZERO || !fitsLevel(travel)) return null
             level
         }
     }
@@ -157,11 +264,7 @@ private fun RoadGeometry.supported(
     at: Location, front: BoundingBox, across: MotionVector, side: Int,
     along: MotionVector = MotionVector.ZERO, approach: Double = 0.0,
 ): Boolean {
-    fun ground(x: Double, z: Double): Boolean {
-        val foot = BoundingBox(x - .04, at.y - .56, z - .04, x + .04, at.y - .01, z + .04)
-        return at.world.loaded(foot) && at.world.hasCollisionsIn(foot)
-    }
-    if (!ground(at.x, at.z)) return false
+    if (!at.ground(at.x, at.z)) return false
     val outer = if (bike) 0.0 else .9 * side
     val x = front.centerX + across.x * outer
     val z = front.centerZ + across.z * outer
@@ -169,29 +272,10 @@ private fun RoadGeometry.supported(
     // During the turn only the new wheel position needs rechecking.
     var back = 0.0
     while (back <= approach) {
-        if (!ground(x - along.x * back, z - along.z * back)) return false
+        if (!at.ground(x - along.x * back, z - along.z * back)) return false
         back += .85
     }
     return true
-}
-
-internal fun World.loaded(box: BoundingBox): Boolean {
-    for (cx in (Location.locToBlock(box.minX) shr 4)..(Location.locToBlock(box.maxX) shr 4)) {
-        for (cz in (Location.locToBlock(box.minZ) shr 4)..(Location.locToBlock(box.maxZ) shr 4)) {
-            if (!isChunkLoaded(cx, cz)) return false
-        }
-    }
-    return true
-}
-
-internal fun World.clearRoadBox(box: BoundingBox) = loaded(box) && !hasCollisionsIn(box)
-
-/** Bisect only ambiguous spans. Each probe covers its entire substep, including thin obstacles. */
-internal fun World.clearRoadPath(start: BoundingBox, dx: Double, dz: Double, splits: Int = 4): Boolean {
-    if (clearRoadBox(start.clone().expandDirectional(dx, 0.0, dz))) return true
-    if (splits == 0) return false
-    return clearRoadPath(start, dx * .5, dz * .5, splits - 1) &&
-        clearRoadPath(start.clone().shift(dx * .5, 0.0, dz * .5), dx * .5, dz * .5, splits - 1)
 }
 
 private fun RoadGeometry.slideRoadMotion(at: Location, current: RoadDrive, desired: RoadDrive): RoadMotion {
@@ -200,7 +284,7 @@ private fun RoadGeometry.slideRoadMotion(at: Location, current: RoadDrive, desir
     fun clear(delta: MotionVector, yaw: Float): Boolean {
         trial.x = at.x + delta.x
         trial.z = at.z + delta.z
-        return fits(trial, yaw)
+        return fitsSweep(at, current.yaw, trial, yaw)
     }
 
     fun slide(yaw: Float): MotionVector {
@@ -211,22 +295,36 @@ private fun RoadGeometry.slideRoadMotion(at: Location, current: RoadDrive, desir
         }
     }
 
+    fun withLock(travel: MotionVector, yaw: Float): MotionVector {
+        // At very low speed a pinned bumper otherwise consumes the turn
+        // every other tick. Spend a little of the throttle along the free axis.
+        val drift = .42 * abs(desired.speed * desired.steering)
+        if (travel == MotionVector.ZERO || travel.horizontalLength >= drift) return travel
+        val shifted = travel * (drift / travel.horizontalLength)
+        return if (clear(shifted, yaw)) shifted else travel
+    }
     var heading = desired.yaw
-    var travel = slide(heading)
+    var travel = withLock(slide(heading), heading)
     if (travel == wanted) return RoadMotion(desired, wanted)
     if (travel == MotionVector.ZERO && heading != current.yaw) {
         // Steering away can swing the other end into the wall. Try a turn around
         // that end, then keep the previous heading until the turn fits.
         val pivot = pivotTravel(current.yaw, desired)
-        if (pivot != null && clear(pivot, heading)) return RoadMotion(desired, pivot)
-        travel = slide(current.yaw)
+        if (pivot != null) {
+            if (clear(pivot, heading)) return RoadMotion(desired, pivot)
+            // Velocity is applied after rotation. Release the pinned end before turning.
+            if (clear(pivot, current.yaw)) return RoadMotion(desired.copy(yaw = current.yaw), pivot)
+        }
+        travel = withLock(slide(current.yaw), current.yaw)
         if (!bike && travel != MotionVector.ZERO) {
             // At a head-on stop the off-centre driver's seat can push the nose into the wall
             // on just one steering lock. Keep the centre of the body on the clear axis.
             val centre = offset(0f, 0f, 0f, current.yaw).sub(offset(0f, 0f, 0f, heading))
             val turn = if (travel.z == 0.0) travel.copy(z = centre.z.toDouble()) else travel.copy(x = centre.x.toDouble())
-            if (turn.horizontalLength <= abs(desired.speed) && clear(turn, heading)) {
-                return RoadMotion(desired.copy(speed = turn.horizontalLength.withSign(desired.speed)), turn)
+            if (turn.horizontalLength <= abs(desired.speed)) {
+                val turnSpeed = turn.horizontalLength.withSign(desired.speed)
+                if (clear(turn, heading)) return RoadMotion(desired.copy(speed = turnSpeed), turn)
+                if (clear(turn, current.yaw)) return RoadMotion(desired.copy(yaw = current.yaw, speed = turnSpeed), turn)
             }
         }
         heading = current.yaw

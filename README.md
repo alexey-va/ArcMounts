@@ -6,7 +6,7 @@ providers; this plugin consumes those services and owns mount gameplay.
 
 The two immutable Maven coordinates have independent versions:
 
-- Runtime plugin: `ru.ruscrafting:ArcMounts:0.1.29`
+- Runtime plugin: `ru.ruscrafting:ArcMounts:0.1.30`
 - Java API: `ru.ruscrafting.arc:arc-mounts-api:0.1.1`
 
 ARC shades the API at runtime. Add-ons compile against the API and must not
@@ -28,6 +28,16 @@ For example, `/mount admin grant level PlayerName jet 3` unlocks the jet.
 | LADA Vesta NG | `/mount admin summon vesta` | Ground | 27 |
 | Истребитель «Сокол» | `/mount admin summon jet` | Air | 18 |
 | Подлодка «Наутилус» | `/mount admin summon submarine` | Water | 27 |
+
+Hold W to let the vehicle steer around obstacles. It returns to its original
+course after a short obstacle when the exit is clear. At a long wall it turns
+to follow the open side. A/D override the assist. The mouse stays free.
+
+With the bundled settings at level 3 and 20 TPS, straight-line speed in
+blocks per second is 28.8 / 33.1 on the Ducati, 25.0 / 28.7 in the Vesta,
+56.1 / 64.5 in the jet and 24.3 / 27.9 in the submarine (W / W + sprint).
+Vehicle limits use `movement.maximum-vehicle-speed-blocks-per-tick` and
+`movement.jet-maximum-vertical-speed`. Other mounts keep their own caps.
 
 ### Air and water
 
@@ -54,11 +64,9 @@ and overlaps the next one by four ticks. Publish the pack before activation.
 ### Road vehicles
 
 W accelerates, S brakes and reverses, A/D steer, sprint boosts speed and the
-mouse controls the camera. With the wheel straight, a clear shoulder lets
-the vehicle bend around a post or wall end and resume its original heading.
-Steering takes over immediately. Glancing contact keeps the free component
-of motion along a wall. A solid wall or closed corner still blocks the ride.
-Steer away under power or back out to clear the bumper.
+mouse controls the camera. Before the carrier climbs a step the vehicle
+checks clearance under branches. The assist needs solid ground and room
+for the body to turn. In a dead end, reverse with S.
 
 The automatic gearbox uses actual wheel travel for its sound. Listen for a
 rising pull, a short cut and a lower note after each shift. Lifting the
@@ -76,7 +84,9 @@ On the ground, or in water for the submarine, the vehicle stays parked
 for up to two minutes within the current ride. Right-click the body to get back in.
 Right-click the rear or sneak and right-click anywhere on the vehicle to
 open storage. Only the driver has access. A new summon, logout, death, world
-change or chunk unload clears the parked model.
+change or chunk unload clears the parked model. If a branch blocks a road
+vehicle, boarding can roll it up to 1.5 blocks onto nearby clear ground.
+The driver's view of the seat and the path to it must stay clear.
 
 Each backend keeps separate storage for each owner and vehicle.
 Vehicle certificates are disabled to preserve access.

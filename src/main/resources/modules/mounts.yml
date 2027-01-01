@@ -47,6 +47,8 @@ movement:
   maximum-vertical-speed: 0.65
   flight-pitch-influence: 0.65
   maximum-speed-blocks-per-tick: 1.05
+  maximum-vehicle-speed-blocks-per-tick: 3.4
+  jet-maximum-vertical-speed: 1.3
   maximum-height-above-world: 32
   # Cancels Minecraft's 0.2 airborne block-breaking multiplier while flying.
   compensate-airborne-mining: true
@@ -4074,9 +4076,9 @@ mounts:
       deceleration-time: 350ms
       turn-time: 350ms
     levels:
-      - {speed: 3.2}
-      - {speed: 4.5}
-      - {speed: 5.65}
+      - {speed: 5.0}
+      - {speed: 7.1}
+      - {speed: 9.0}
   vesta:
     road-vehicle: vesta
     type: walking
@@ -4096,9 +4098,9 @@ mounts:
       deceleration-time: 450ms
       turn-time: 500ms
     levels:
-      - {speed: 2.8}
-      - {speed: 3.9}
-      - {speed: 5.2}
+      - {speed: 4.4}
+      - {speed: 6.0}
+      - {speed: 7.8}
   jet:
     craft: jet
     type: flying
@@ -4118,9 +4120,9 @@ mounts:
       deceleration-time: 950ms
       turn-time: 800ms
     levels:
-      - {speed: 1.38}
-      - {speed: 1.53}
-      - {speed: 1.66}
+      - {speed: 3.0}
+      - {speed: 3.95}
+      - {speed: 5.1}
   submarine:
     craft: submarine
     type: swimming
@@ -4140,6 +4142,6 @@ mounts:
       deceleration-time: 720ms
       turn-time: 1150ms
     levels:
-      - {speed: 1.15}
-      - {speed: 1.49}
-      - {speed: 1.86}
+      - {speed: 1.75}
+      - {speed: 2.24}
+      - {speed: 2.7}

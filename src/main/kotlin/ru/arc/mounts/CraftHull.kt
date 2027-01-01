@@ -4,8 +4,12 @@ import org.bukkit.Fluid
 import org.bukkit.Location
 import org.bukkit.World
 import org.bukkit.util.BoundingBox
+import java.time.Duration
 import kotlin.math.abs
+import kotlin.math.floor
+import kotlin.math.hypot
 import kotlin.math.min
+import kotlin.math.sqrt
 import kotlin.math.withSign
 
 internal data class CraftMotion(val drive: CraftDrive, val velocity: MotionVector)
@@ -17,6 +21,10 @@ internal data class CraftMotion(val drive: CraftDrive, val velocity: MotionVecto
 internal class CraftHull(val craft: Craft) {
     private val jet = craft == Craft.JET
     private val sections = if (jet) JET else SUBMARINE
+    private var wallCourse: MotionVector? = null
+    private var bypass: Bypass? = null
+
+    private data class Bypass(val start: Location, val axis: MotionVector, val side: MotionVector, val shift: Double)
 
     private data class Section(
         val z: Double, val half: Double, val bottom: Double, val top: Double, val side: Double = 0.0,
@@ -27,30 +35,77 @@ internal class CraftHull(val craft: Craft) {
             val z = at.z + axis.z * z - axis.x * side
             return BoundingBox(x - half, y + low, z - half, x + half, y + high, z + half)
         }
-    }
 
-    /** Block collision checks exclude the world border. Check the extremities as well as the seat. */
-    private class Clearance(val world: World) {
-        private val center = world.worldBorder.center
-        private val radius = world.worldBorder.size * .5
-        fun clear(box: BoundingBox): Boolean =
-            box.minX >= center.x - radius && box.maxX <= center.x + radius &&
-            box.minZ >= center.z - radius && box.maxZ <= center.z + radius && world.clearRoadBox(box)
+        fun sweep(at: Location, from: MotionVector, to: MotionVector): BoundingBox {
+            val start = box(at, from)
+            if (from == to) return start
+            val end = box(at, to)
+            // A wing crossing the centreline reaches its furthest extent between poses.
+            val x0 = start.centerX - at.x
+            val z0 = start.centerZ - at.z
+            if (x0 * (end.centerX - at.x) < 0) {
+                start.union(at.x, start.minY, at.z + (hypot(z, side) + half).withSign(z0))
+            }
+            if (z0 * (end.centerZ - at.z) < 0) {
+                start.union(at.x + (hypot(z, side) + half).withSign(x0), start.minY, at.z)
+            }
+            return start.union(end)
+        }
     }
 
     /** Test water specifically. Lava also satisfies Block.isLiquid and must not qualify. */
     fun waterAt(at: Location, delta: MotionVector = MotionVector.ZERO, depth: Double = 0.0): Boolean {
-        val x = Location.locToBlock(at.x + delta.x)
-        val y = Location.locToBlock(at.y + delta.y + depth)
-        val z = Location.locToBlock(at.z + delta.z)
-        val world = at.world
-        if (!world.isChunkLoaded(x shr 4, z shr 4) || y !in world.minHeight until world.maxHeight) return false
+        val y = at.y + delta.y + depth
+        return y < waterLevel(at.world, at.x + delta.x, y, at.z + delta.z)
+    }
+
+    private fun waterLevel(world: World, px: Double, py: Double, pz: Double): Double {
+        val x = Location.locToBlock(px)
+        val y = Location.locToBlock(py)
+        val z = Location.locToBlock(pz)
+        if (y !in world.minHeight until world.maxHeight || !world.isChunkLoaded(x shr 4, z shr 4)) {
+            return Double.NEGATIVE_INFINITY
+        }
         val fluid = world.getFluidData(x, y, z)
-        if (fluid.fluidType != Fluid.WATER && fluid.fluidType != Fluid.FLOWING_WATER) return false
+        if (fluid.fluidType != Fluid.WATER && fluid.fluidType != Fluid.FLOWING_WATER) return Double.NEGATIVE_INFINITY
         // A flowing sheet can occupy as little as a ninth of its block. Neither the keel
         // nor the waterline can float in the empty part above it.
         val height = fluid.computeHeight(Location(world, x.toDouble(), y.toDouble(), z.toDouble()))
-        return at.y + delta.y + depth < y + height.toDouble()
+        return y + height.toDouble()
+    }
+
+    /** Visit every crossed cell, including a short diagonal crossing and a partial flowing layer. */
+    private fun validWaterPath(at: Location, delta: MotionVector, depth: Double): Boolean {
+        fun firstEdge(p: Double, d: Double) = when {
+            d > 0 -> (floor(p) + 1 - p) / d
+            d < 0 -> (floor(p) - p) / d
+            else -> Double.POSITIVE_INFINITY
+        }
+        val y = at.y + depth
+        var tx = firstEdge(at.x, delta.x)
+        var ty = firstEdge(y, delta.y)
+        var tz = firstEdge(at.z, delta.z)
+        var from = 0.0
+        while (from < 1.0) {
+            val boundary = minOf(tx, ty, tz)
+            val to = minOf(boundary, 1.0)
+            if (to > from) {
+                val mid = (from + to) * .5
+                val level = waterLevel(at.world, at.x + delta.x * mid, y + delta.y * mid, at.z + delta.z * mid)
+                // Check the lowest point of a flight or the highest point of a dive in this cell.
+                val start = y + delta.y * from
+                val end = y + delta.y * to
+                if (jet && minOf(start, end) < level) return false
+                if (!jet && (maxOf(start, end) > level || start == end && end == level)) return false
+                if (boundary > 1.0) return jet || end < level
+            }
+            if (tx == to) tx += abs(1 / delta.x)
+            if (ty == to) ty += abs(1 / delta.y)
+            if (tz == to) tz += abs(1 / delta.z)
+            from = to
+        }
+        // The end itself may be the first point in a new block.
+        return waterAt(at, delta, depth) != jet
     }
 
     fun canFloat(at: Location) = waterAt(at, depth = .04) && waterAt(at, depth = DRAFT)
@@ -65,22 +120,27 @@ internal class CraftHull(val craft: Craft) {
 
     fun fits(at: Location, yaw: Float): Boolean {
         val axis = CraftDrive(yaw).forward
-        val space = Clearance(at.world)
+        val space = VehicleClearance(at.world)
         return sections.all { space.clear(it.box(at, axis)) }
     }
 
     fun move(
-        at: Location, current: CraftDrive, desired: CraftDrive, limit: Double, ceiling: Double,
+        at: Location, current: CraftDrive, desired: CraftDrive, limit: Double, ceiling: Double, assist: Boolean = false,
     ): CraftMotion {
+        val automatic = assist && desired.speed > 0
+        val course = wallCourse.takeIf { automatic }
+        val bend = bypass.takeIf { automatic }
+        wallCourse = null
+        bypass = null
         val world = at.world
-        val space = Clearance(world)
+        val space = VehicleClearance(world)
         val previousAxis = current.forward
         val axis = desired.forward
         val turning = desired.yaw != current.yaw
         // Smooth a glancing strike into a slide. A turn that would sweep a tail into a
         // wall is dropped independently, so backing out is still possible.
         val turn = turning && sections.all {
-            space.clear(it.box(at, previousAxis).union(it.box(at, axis)))
+            space.clear(it.sweep(at, previousAxis, axis))
         }
         val next = if (turn || !turning) desired else desired.copy(yaw = current.yaw, rudder = 0f)
         val direction = if (turn) axis else previousAxis
@@ -88,19 +148,28 @@ internal class CraftHull(val craft: Craft) {
         val wanted = requested.copy(y = min(requested.y, (ceiling - at.y).coerceAtLeast(0.0)))
         if (wanted == MotionVector.ZERO) return CraftMotion(next.copy(rise = 0.0), wanted)
 
-        fun obstructed(delta: MotionVector): Boolean {
+        // Extend the normal level-flight checks. No extra block queries on an open course.
+        val look = if (automatic && course == null && bend == null && !turning && wanted.y == 0.0) {
+            direction * maxOf(if (jet) 11.0 else 7.0, 5 * wanted.horizontalLength + 2.5)
+        } else null
+        var obstacle = false
+        fun obstructed(delta: MotionVector, facing: MotionVector = direction): Boolean {
             val end = at.clone().add(delta.x, delta.y, delta.z)
             if (end.y < world.minHeight || !world.worldBorder.isInside(end)) return true
-            // Reject an attempt to surface or move ashore before scanning the whole hull.
-            if (!jet && !canFloat(end)) return true
+            if (!jet && (!validWaterPath(at, delta, .04) || !validWaterPath(at, delta, DRAFT))) return true
             for (section in sections) {
-                val swept = section.box(at, direction).expandDirectional(delta.x, delta.y, delta.z)
-                if (!space.clear(swept)) return true
+                val box = section.sweep(at, previousAxis, facing)
+                if (look != null && !obstacle && delta == wanted &&
+                    (section === sections.first() || section.side != 0.0 && section.bottom > .7)) {
+                    if (space.path(box, look)) continue
+                    obstacle = true
+                }
+                if (!space.path(box, delta)) return true
             }
-            return jet && waterAt(at, delta, .01)
+            return jet && !validWaterPath(at, delta, .01)
         }
 
-        var safe = constrainVelocity(wanted, ::obstructed)
+        var safe = constrainVelocity(wanted) { obstructed(it) }
         // Do not hover a whole velocity step above the runway or below the surface.
         // Narrow just the last blocked vertical step, leaving horizontal travel untouched.
         val probe = .005.withSign(wanted.y)
@@ -113,15 +182,108 @@ internal class CraftHull(val craft: Craft) {
             }
             safe = safe.copy(y = free)
         }
+        val blocked = safe.horizontalLength + 1e-6 < wanted.horizontalLength
+        if (automatic && wanted.horizontalLength > 1e-6) {
+            val glancing = blocked && safe.horizontalLength >= .7 * wanted.horizontalLength
+            val route = bend ?: if (obstacle && look != null && !glancing) findBypass(at, direction, look, space) else null
+            if (route != null) {
+                followBypass(at, current, route, wanted.horizontalLength, safe.y, ::obstructed)?.let { return it }
+            }
+            if (blocked || course != null) followWall(current, course, wanted, safe, ::obstructed)?.let { return it }
+        }
         // Preserve the climb budget, but a wall must dissipate the blocked component.
         // Otherwise even a slow scrape launches the pilot forward at the far corner.
-        val speed = if (safe.horizontalLength + 1e-6 < wanted.horizontalLength) {
+        val speed = if (blocked) {
             safe.horizontalLength.withSign(next.speed)
         } else next.speed
         return CraftMotion(next.copy(speed = speed, rise = safe.y), safe)
     }
 
+    /** A post has a nearby clear parallel course. A long wall has none. */
+    private fun findBypass(at: Location, axis: MotionVector, look: MotionVector, space: VehicleClearance): Bypass? {
+        val across = MotionVector(axis.z, 0.0, -axis.x)
+        val width = sections.maxOf { abs(it.side) + it.half * (abs(axis.x) + abs(axis.z)) }
+        val through = look + axis * if (jet) 4.2 else 2.4
+        for (shift in doubleArrayOf(width * .6, width + .9)) for (sign in -1..1 step 2) {
+            val side = across * sign.toDouble()
+            val lane = at.clone().add(side.x * shift, 0.0, side.z * shift)
+            if (!sections.all { space.path(it.box(lane, axis), through) }) continue
+            if (!jet && (!validWaterPath(lane, through, .04) || !validWaterPath(lane, through, DRAFT))) continue
+            return Bypass(at.clone(), axis, side, shift)
+        }
+        return null
+    }
+
+    private fun followBypass(
+        at: Location, current: CraftDrive, route: Bypass, speed: Double, rise: Double,
+        obstructed: (MotionVector, MotionVector) -> Boolean,
+    ): CraftMotion? {
+        val (start, axis, side, shift) = route
+        val remaining = shift - ((at.x - start.x) * side.x + (at.z - start.z) * side.z)
+        val aim = if (remaining < .03) axis else axis + side * min(.65, remaining / speed)
+        var yaw = MountMotion.facingYaw(aim, current.yaw, QUARTER_TURN, 1.0)
+        var facing = CraftDrive(yaw).forward
+        var travel = (facing * speed).copy(y = rise)
+        if (obstructed(travel, facing)) {
+            // Starting close to a post leaves less room than a full-speed arc needs.
+            if (remaining < -1.0) return null
+            if (obstructed(MotionVector.ZERO, facing)) {
+                yaw = current.yaw
+                facing = current.forward
+            }
+            val drift = (side * min(maxOf(.4, remaining), speed * .5)).copy(y = rise)
+            travel = drift + axis * (speed * .5)
+            if (obstructed(travel, facing)) {
+                if (obstructed(drift, facing)) return null
+                travel = drift
+            }
+        }
+        if (aim != axis || yaw != MountMotion.facingYaw(axis, yaw, QUARTER_TURN, 1.0)) bypass = route
+        return CraftMotion(CraftDrive(yaw, travel.horizontalLength, rise), travel)
+    }
+
+    private fun followWall(
+        current: CraftDrive, course: MotionVector?, wanted: MotionVector, safe: MotionVector,
+        obstructed: (MotionVector, MotionVector) -> Boolean,
+    ): CraftMotion? {
+        val alongX = if (safe.horizontalLength > 1e-6) abs(safe.x) > abs(safe.z) else abs(wanted.z) >= abs(wanted.x)
+        val along = course ?: if (alongX) MotionVector(1.0.withSign(wanted.x), 0.0, 0.0)
+            else MotionVector(0.0, 0.0, 1.0.withSign(wanted.z))
+        // Lose the normal component once. Start a head-on turn with the lateral share of a 9° step.
+        val headOn = course == null && safe.horizontalLength < wanted.horizontalLength * .16
+        val distance = when {
+            course != null -> wanted.horizontalLength
+            headOn -> wanted.horizontalLength * .16
+            else -> safe.horizontalLength
+        }
+        fun follow(side: MotionVector): CraftMotion? {
+            // A first nudge into a dead end may fit even when the next tick cannot.
+            if (headOn && obstructed(side * maxOf(1.4, wanted.horizontalLength), current.forward)) return null
+            val yaw = MountMotion.facingYaw(side, current.yaw, QUARTER_TURN, 1.0)
+            val facing = CraftDrive(yaw).forward
+            val approach = if (headOn) (facing * (wanted.horizontalLength * .5)).copy(y = safe.y) else null
+            var travel = (side * distance).copy(y = safe.y)
+            var heading = yaw
+            if (approach != null && !obstructed(approach, facing)) {
+                travel = approach
+            } else if (obstructed(travel, facing)) {
+                // Make room for a trailing wing before turning. Never pivot through the wall.
+                val away = if (side.x != 0.0) MotionVector(0.0, 0.0, -1.0.withSign(wanted.z))
+                    else MotionVector(-1.0.withSign(wanted.x), 0.0, 0.0)
+                val shift = min(.4, distance * .5)
+                travel = (side * sqrt(distance * distance - shift * shift) + away * shift).copy(y = safe.y)
+                if (obstructed(travel, current.forward)) return null
+                heading = current.yaw
+            }
+            // Finish aligning even when the retracting nose briefly frees the forward path.
+            if (heading != MountMotion.facingYaw(side, heading, QUARTER_TURN, 1.0)) wallCourse = side
+            return CraftMotion(CraftDrive(heading, travel.horizontalLength, travel.y), travel)
+        }
+        return follow(along) ?: if (headOn) follow(along * -1.0) else null
+    }
+
     companion object {
+        private val QUARTER_TURN = Duration.ofMillis(500)
         const val DRAFT = .76
         private val WHEELS = listOf(
             Section(1.172, .2, .008, .66),
@@ -131,7 +293,9 @@ internal class CraftHull(val craft: Craft) {
             Section(0.0, .7, .008, 2.36),
             Section(1.17, .61, .57, 1.52), Section(2.26, .55, .82, 1.35),
             Section(-1.48, .98, .5, 1.59), Section(-3.23, .86, .55, 1.60),
-            Section(-1.93, .69, .81, 1.2, 1.79), Section(-1.93, .69, .81, 1.2, -1.79),
+            // The position lights on the tips of the mainplanes reach 2.70 blocks either side.
+            Section(-1.93, .80, .81, 1.21, 1.90), Section(-1.93, .80, .81, 1.21, -1.90),
+            Section(-3.59, .61, .96, 1.08, 1.20), Section(-3.59, .61, .96, 1.08, -1.20),
         ) + WHEELS
         private val SUBMARINE = listOf(
             Section(0.0, .985, .008, 2.37), Section(1.52, .87, .18, 1.77), Section(-1.52, .87, .18, 1.85),

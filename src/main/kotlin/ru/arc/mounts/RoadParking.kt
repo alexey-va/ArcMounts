@@ -29,7 +29,10 @@ internal fun parkingTargets(type: MountVehicle) = when (type) {
         ParkingTarget(.23f, 1.86f, 2.1f), ParkingTarget(1.74f, 1.42f, 1.52f),
         ParkingTarget(-1.45f, 1.59f, 1.72f, true),
     )
-    RoadVehicle.DUCATI -> listOf(ParkingTarget(.25f, .95f, 1.18f), ParkingTarget(-.68f, .8f, 1.12f, true))
+    RoadVehicle.DUCATI -> listOf(
+        ParkingTarget(.06f, .92f, 1.22f), ParkingTarget(.73f, 1.06f, 1.34f),
+        ParkingTarget(-.78f, .8f, 1.2f, true),
+    )
     RoadVehicle.VESTA -> listOf(
         ParkingTarget(.08f, 1.98f, 1.72f), ParkingTarget(1.7f, 1.54f, 1.13f),
         ParkingTarget(-1.69f, 1.56f, 1.25f, true),
@@ -110,12 +113,17 @@ internal class RoadParking(
             return
         }
         val target = event.rightClicked as? Interaction ?: return
-        fun eligible() = byOwner[parked.owner] === parked && player.isOnline && !player.isDead &&
-            player.vehicle == null && target.isValid && player.world == target.world &&
-            System.currentTimeMillis() < parked.expires && inReach(player, target) && canUse(player, parked.definition)
-        if (!eligible() || !player.hasLineOfSight(target)) return
+        val offset = (event as? PlayerInteractAtEntityEvent)?.clickedPosition
+        val hit = if (offset == null || offset.isZero) null else target.location.add(offset)
+        fun eligible(point: Location? = null) = byOwner[parked.owner] === parked && player.isOnline && !player.isDead &&
+            player.vehicle == null && target.isValid && player.world == target.world && target.world == parked.seat.world &&
+            System.currentTimeMillis() < parked.expires && inReach(player, target, point) && canUse(player, parked.definition)
+        if (!eligible(hit)) return
+        // A step can hide the centre of an Interaction while leaving its clicked face visible.
+        val visible = if (hit == null) player.hasLineOfSight(target) else player.hasLineOfSight(hit)
+        if (!visible) return
         if (rear || player.isSneaking) {
-            trunks.open(player, parked.definition.id, ::eligible) { open ->
+            trunks.open(player, parked.definition.id, { eligible() }) { open ->
                 if (byOwner[parked.owner] === parked) {
                     parked.model.lid(open)
                     val sound = if (open) Sound.BLOCK_IRON_TRAPDOOR_OPEN else Sound.BLOCK_IRON_TRAPDOOR_CLOSE
@@ -127,11 +135,13 @@ internal class RoadParking(
         }
     }
 
-    private fun inReach(player: Player, target: Interaction): Boolean {
+    private fun inReach(player: Player, target: Interaction, hit: Location?): Boolean {
         val eye = player.eyeLocation
         val box = target.boundingBox
+        // The client sends a quantized relative vector. Allow rounding on a face, never a point outside the control.
+        if (hit != null && !box.expand(.0001).contains(hit.x, hit.y, hit.z)) return false
         val range = player.getAttribute(Attribute.ENTITY_INTERACTION_RANGE)?.value ?: 3.0
-        return eye.distanceSquared(Location(
+        return eye.distanceSquared(hit ?: Location(
             eye.world, eye.x.coerceIn(box.minX, box.maxX), eye.y.coerceIn(box.minY, box.maxY), eye.z.coerceIn(box.minZ, box.maxZ),
         )) <= range * range
     }

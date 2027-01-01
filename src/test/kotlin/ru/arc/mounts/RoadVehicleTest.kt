@@ -10,6 +10,7 @@ import org.bukkit.Location
 import org.bukkit.Server
 import org.bukkit.SoundCategory
 import org.bukkit.World
+import org.bukkit.WorldBorder
 import org.bukkit.attribute.Attribute
 import org.bukkit.attribute.AttributeInstance
 import org.bukkit.entity.Entity
@@ -151,6 +152,10 @@ class RoadVehicleTest : StringSpec({
     "both chassis ends respect walls, roofs and unloaded terrain" {
         val world = mockk<World>()
         val at = Location(world, 0.0, 64.0, 0.0)
+        val border = mockk<WorldBorder>()
+        every { world.worldBorder } returns border
+        every { border.center } returns Location(world, 0.0, 0.0, 0.0)
+        every { border.size } returns 1000.0
         every { world.isChunkLoaded(any<Int>(), any<Int>()) } returns true
         val car = RoadGeometry(RoadVehicle.VESTA)
         val bike = RoadGeometry(RoadVehicle.DUCATI)
@@ -210,7 +215,7 @@ class RoadVehicleTest : StringSpec({
     }
 })
 
-private class RoadFixture(type: RoadVehicle, failPart: Int = 0) {
+internal class RoadFixture(type: RoadVehicle, failPart: Int = 0) {
     val owner = mockk<Player>(relaxed = true)
     val stranger = mockk<Player>(relaxed = true)
     val trunks = mockk<MountTrunks>(relaxed = true)
@@ -249,7 +254,12 @@ private class RoadFixture(type: RoadVehicle, failPart: Int = 0) {
         every { owner.eyeLocation } answers { owner.location.add(0.0, 1.62, 0.0) }
         every { owner.vehicle } returns null
         every { server.getPlayer(owner.uniqueId) } returns owner
+        val border = mockk<WorldBorder>()
+        every { world.worldBorder } returns border
+        every { border.center } returns Location(world, 0.0, 0.0, 0.0)
+        every { border.size } returns 1000.0
         every { world.isChunkLoaded(any<Int>(), any<Int>()) } returns true
+        every { world.hasCollisionsIn(any()) } answers { firstArg<BoundingBox>().minY < stop.y }
         every { config.allowedWorlds } returns emptySet()
         every { config.summonCooldown } returns Duration.ofSeconds(2)
         every { config.doubleSneakWindow } returns Duration.ofMillis(450)

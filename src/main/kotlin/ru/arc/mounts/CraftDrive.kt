@@ -41,7 +41,7 @@ internal data class CraftDrive(
         // A dead zone keeps small changes of view from bleeding altitude or changing trim.
         val aim = (-pitch.toDouble() / 65.0).coerceIn(-1.0, 1.0)
         val incline = ((abs(aim) - .10).coerceAtLeast(0.0) / .90) * kotlin.math.sign(aim)
-        val climb = minOf(maximumVerticalSpeed, limit * verticalRatio, if (jet) .65 else .43)
+        val climb = minOf(maximumVerticalSpeed, limit * verticalRatio, if (jet) 1.3 else .43)
         val target = when {
             input.jump -> climb
             throttle > 0 && (!grounded || incline > 0) -> climb * incline * (nextSpeed / .28).coerceIn(0.0, 1.0)

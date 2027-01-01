@@ -7,7 +7,7 @@ import java.time.Duration
 class RoadEngineTest : StringSpec({
     for (vehicle in RoadVehicle.entries) {
         val bike = vehicle == RoadVehicle.DUCATI
-        val top = if (bike) .904 else .832
+        val top = if (bike) 1.44 else 1.248
         val timing = MountMotionTiming(
             Duration.ofMillis(if (bike) 800 else 1150),
             Duration.ofMillis(if (bike) 350 else 450),
@@ -107,7 +107,7 @@ class RoadEngineTest : StringSpec({
 
         "$vehicle ignores speed jitter near a shift and permits a downshift on a real slowdown" {
             val engine = RoadEngine(vehicle)
-            val limit = if (bike) .26f else .352f
+            val limit = if (bike) .414f else .528f
             val cues = (1L..160L).mapNotNull { tick ->
                 val speed = if (tick < 40 || tick % 2L == 0L) limit + .01f else limit - .01f
                 engine.advance(tick, speed, 1.0)?.cue

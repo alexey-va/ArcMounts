@@ -33,6 +33,18 @@ internal class CraftGeometry(val craft: Craft) {
     // physics is independent of this limit. Looking into the climb unlocks the full pitch.
     fun pitchLimit(look: Float) = if (jet) (.23f - look * .0135f).coerceIn(.1f, .54f) else .29f
 
+    fun bankTarget(current: CraftDrive, next: CraftDrive, travel: Double): Float {
+        val delta = (next.yaw - current.yaw + 540f).mod(360f) - 180f
+        val roll = if (next.rudder != 0f) {
+            next.rudder * if (jet) .64f else .12f
+        } else {
+            // Assisted turns lean with the visible change of course, without
+            // writing a synthetic rudder input back into the pilot's controls.
+            (delta / 9f).coerceIn(-1f, 1f) * if (jet) .24f else .08f
+        }
+        return roll * abs(travel).coerceAtMost(1.0).toFloat()
+    }
+
     fun frame(yaw: Float, pitch: Float, bank: Float): Quaternionf =
         Quaternionf().rotationY(-yaw.radians()).rotateX(-pitch).rotateZ(bank)
 
@@ -111,8 +123,7 @@ internal class CraftModel(
             val max = if (geometry.jet) .54f else .29f
             atan2(rise, abs(travel).coerceAtLeast(.34)).toFloat().coerceIn(-max, geometry.pitchLimit(driver.location.pitch))
         }
-        val roll = if (nearFloor) 0f else next.rudder * abs(travel).coerceAtMost(1.0).toFloat() *
-            if (geometry.jet) .64f else .12f
+        val roll = if (nearFloor) 0f else geometry.bankTarget(drive, next, travel)
         val newPitch = if (landing) 0f else smooth(pitch, nose)
         val newBank = if (landing) 0f else smooth(bank, roll)
         val turn = drive.yaw != next.yaw || newPitch != pitch || newBank != bank

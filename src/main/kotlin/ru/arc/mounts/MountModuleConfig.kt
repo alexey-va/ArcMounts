@@ -100,6 +100,9 @@ open class MountModuleConfig(private val config: Config) {
     open val maximumVerticalSpeed: Double = config.double("movement.maximum-vertical-speed", 0.5)
     open val flightPitchInfluence: Double = config.double("movement.flight-pitch-influence", 0.65)
     open val maximumSpeedBlocksPerTick: Double = config.double("movement.maximum-speed-blocks-per-tick", 1.05)
+    open val maximumVehicleSpeedBlocksPerTick: Double =
+        config.double("movement.maximum-vehicle-speed-blocks-per-tick", maximumSpeedBlocksPerTick)
+    open val jetMaximumVerticalSpeed: Double = config.double("movement.jet-maximum-vertical-speed", maximumVerticalSpeed)
     open val maximumHeightAboveWorld: Int = config.integer("movement.maximum-height-above-world", 32)
     open val compensateAirborneMining: Boolean = config.bool("movement.compensate-airborne-mining", true)
     open val postFlightSlowFalling: Duration get() = config.duration("safety.post-flight-slow-falling", Duration.ofSeconds(8))
@@ -255,6 +258,12 @@ open class MountModuleConfig(private val config: Config) {
         require(flightPitchInfluence in 0.0..1.0) { "Mount flight-pitch-influence must be between 0 and 1" }
         require(maximumSpeedBlocksPerTick.isFinite() && maximumSpeedBlocksPerTick in 0.2..2.0) {
             "Mount maximum-speed-blocks-per-tick must be between 0.2 and 2.0"
+        }
+        require(maximumVehicleSpeedBlocksPerTick in 0.2..3.8) {
+            "Mount maximum-vehicle-speed-blocks-per-tick must be between 0.2 and 3.8"
+        }
+        require(jetMaximumVerticalSpeed.isFinite() && jetMaximumVerticalSpeed > 0) {
+            "Mount jet-maximum-vertical-speed must be positive and finite"
         }
         require(maximumHeightAboveWorld in 0..256) { "Mount maximum-height-above-world must be between 0 and 256" }
         tuning

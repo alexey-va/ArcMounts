@@ -4,11 +4,11 @@ import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.doubles.plusOrMinus
 import io.kotest.matchers.shouldBe
-import io.mockk.every
-import io.mockk.mockk
 import org.bukkit.Location
 import org.bukkit.World
+import org.bukkit.WorldBorder
 import org.bukkit.util.BoundingBox
+import java.lang.reflect.Proxy
 import java.time.Duration
 import kotlin.math.abs
 
@@ -20,13 +20,104 @@ class RoadContactTest : StringSpec({
         val motion = track.motion(desired)
         motion.drive shouldBe desired
         motion.velocity shouldBe desired.forward * desired.speed
-        track.probes shouldBe 3
+        track.probes shouldBe 4
         val stopped = drive.copy(speed = 0.0)
         track.motion(stopped).drive shouldBe stopped
-        track.probes shouldBe 3
+        track.probes shouldBe 4
         val straight = ContactTrack(RoadVehicle.DUCATI, RoadDrive(-45f, 1.05))
         straight.motion(straight.drive).drive shouldBe straight.drive
-        straight.probes shouldBe 3
+        straight.probes shouldBe 4
+    }
+
+    "Ducati stays out of the low canopy on a native step and still climbs with clearance" {
+        for (height in listOf(3.0, 4.0)) {
+            val track = ContactTrack(RoadVehicle.DUCATI, RoadDrive(0f, .9))
+            track.at.x = .86
+            track.at.z = 18.738
+            track.obstacle(-1.0, 0.0, z = 19.0)
+            track.block(0.0, 2.0, 20.0, 25.0, 0.0, 1.0)
+            track.block(-2.0, 2.0, 17.0, 22.0, height, height + 1)
+            val gas = MountInputState(forward = true)
+            track.step(gas, .9)
+            if (height == 4.0) {
+                (track.at.z > 19.6) shouldBe true
+                track.drive.yaw shouldBe 0f
+            } else {
+                repeat(18) {
+                    if (track.at.x < 2.472) (track.at.z <= 20.0 - .471) shouldBe true
+                    track.step(gas, .9)
+                }
+                (track.at.x > 4.0) shouldBe true
+            }
+        }
+    }
+
+    "at road speed the Ducati wheel stays outside a step that would clip the rider" {
+        for (limit in listOf(.904, 1.44, 1.656)) {
+            val track = ContactTrack(RoadVehicle.DUCATI, RoadDrive(0f))
+            track.at.x = .5
+            track.at.z = .5
+            track.obstacle(-1.0, 0.0, z = 19.0)
+            track.block(0.0, 6.0, 20.0, 28.0, 0.0, 1.0)
+            track.block(-3.0, 2.0, 17.0, 22.0, 3.0, 4.0)
+            repeat(52) { tick ->
+                track.step(MountInputState(forward = true), limit)
+                val point = track.drive.forward
+                val front = track.at.z + .88 * point.z + .36 * abs(point.z) + .09 * abs(point.x)
+                withClue("tick $tick, limit $limit at ${track.at.x},${track.at.z} wheel $front ${track.drive}") {
+                    if (track.at.x < 5.0) (front < 20.01) shouldBe true
+                    (track.drive.speed > 0.0) shouldBe true
+                }
+            }
+            (track.at.x > 8.0) shouldBe true
+        }
+    }
+
+    "releasing W midway along the step keeps the coasting bike on the safe tangent" {
+        for (release in 1..6) {
+            val track = ContactTrack(RoadVehicle.DUCATI, RoadDrive(0f, 1.4))
+            track.at.x = .86
+            track.at.z = 18.268
+            track.obstacle(-1.0, 0.0, z = 19.0)
+            track.block(0.0, 6.0, 20.0, 28.0, 0.0, 1.0)
+            track.block(-3.0, 2.0, 17.0, 22.0, 3.0, 4.0)
+            repeat(30) { tick ->
+                track.step(MountInputState(forward = tick < release), 1.44)
+                val front = track.at.z + .88 * track.drive.forward.z + .36
+                withClue("release $release, tick $tick, z=$front") { (front < 20.0) shouldBe true }
+            }
+            track.drive.speed shouldBe 0.0
+        }
+    }
+
+    "the wall assist never drops the driver off a short bridge when its shoulder runs out" {
+        for (type in RoadVehicle.entries) {
+            val track = ContactTrack(type, RoadDrive(0f, 1.44))
+            track.road(min = -3.0, max = 3.0)
+            track.frontWall()
+            repeat(32) {
+                track.step(MountInputState(forward = true), 1.44)
+                withClue("$type tick $it at ${track.at.x},${track.at.z} after ${track.drive}") {
+                    (abs(track.at.x) < 3.0) shouldBe true
+                }
+            }
+            track.drive.speed shouldBe 0.0
+            val start = track.at.clone()
+            repeat(6) { track.step(MountInputState(backward = true)) }
+            (track.at.distanceSquared(start) > .12) shouldBe true
+        }
+    }
+
+    "the bike turns before the world border even when all adjacent chunks are loaded" {
+        val track = ContactTrack(RoadVehicle.DUCATI, RoadDrive(0f, 1.44))
+        track.at.z = 98.7
+        track.border(100.0)
+        repeat(17) {
+            track.step(MountInputState(forward = true), 1.44)
+            (track.at.z + .78 * track.drive.forward.z + .4 <= 100) shouldBe true
+        }
+        (abs(track.at.x) > 10.0) shouldBe true
+        abs(track.drive.yaw) shouldBe 90f
     }
 
     "Vesta leaves room for its rear to swing at the start of the tick in a one-sided turn" {
@@ -170,7 +261,10 @@ class RoadContactTest : StringSpec({
                 val track = ContactTrack(type, RoadDrive(-15f * direction, speed))
                 track.sideWall()
                 repeat(16) { track.step(gas) }
-                track.at.x shouldBe (0.0 plusOrMinus 1e-8)
+                if (direction > 0) {
+                    track.drive.yaw shouldBe 0f
+                    (abs(track.at.x) < .35) shouldBe true
+                } else track.at.x shouldBe (0.0 plusOrMinus 1e-8)
                 (track.at.z * direction > abs(speed) * 12) shouldBe true
                 (track.drive.speed * direction > 0) shouldBe true
             }
@@ -180,8 +274,10 @@ class RoadContactTest : StringSpec({
                     val track = ContactTrack(type, RoadDrive(0f))
                     track.sideWall(side)
                     repeat(15) { track.step(gas.copy(right = side > 0, left = side < 0)) }
-                    (track.at.x * side < -.5) shouldBe true
-                    (track.drive.yaw * direction * side > 10f) shouldBe true
+                    withClue("side=$side at ${track.at.x},${track.at.z} after ${track.drive}") {
+                        (track.at.x * side < -.5) shouldBe true
+                        (track.drive.yaw * direction * side > 10f) shouldBe true
+                    }
                 }
             }
 
@@ -265,7 +361,7 @@ class RoadContactTest : StringSpec({
             track.drive.yaw shouldBe -15f
         }
 
-        "$type settles against a continuous wall instead of repeatedly steering away from it" {
+        "$type matches the course of a continuous wall and holds the new heading" {
             val track = ContactTrack(type, RoadDrive(-15f))
             track.obstacle(3.25, 4.25, z = -10.0, depth = 85.0)
             val gas = MountInputState(forward = true)
@@ -276,21 +372,43 @@ class RoadContactTest : StringSpec({
             withClue("slid from ($x, $z) to (${track.at.x}, ${track.at.z}) with yaw ${track.drive.yaw}") {
                 (abs(track.at.x - x) < .28) shouldBe true
                 (track.at.z - z > 8) shouldBe true
-                track.drive.yaw shouldBe -15f
+                track.drive.yaw shouldBe 0f
             }
         }
 
-        "$type stops at a solid wall and can back straight out" {
+        "$type rounds a wide wall on held W, even from a full-speed head-on stop" {
+            val limit = if (type == RoadVehicle.DUCATI) 1.656 else 1.4352
+            for (yaw in listOf(0f, -10f, 10f)) {
+                val track = ContactTrack(type, RoadDrive(yaw, limit))
+                track.obstacle(-7.5, 7.5, z = 18.0)
+                val headings = mutableListOf<Float>()
+                repeat(28) {
+                    track.step(MountInputState(forward = true), limit)
+                    headings += track.drive.yaw
+                }
+                withClue("at ${track.at.x}, ${track.at.z} after $headings") {
+                    (abs(track.at.x) > 10.0) shouldBe true
+                    (abs(track.drive.yaw) >= 89f) shouldBe true
+                    (track.drive.speed >= limit * .90) shouldBe true
+                    if (yaw != 0f) (track.at.x * yaw < 0) shouldBe true
+                }
+            }
+        }
+
+        "$type redirects at a solid wall from rest and gives up the wheel as soon as the driver steers" {
             val track = ContactTrack(type, RoadDrive(0f, .8))
             track.frontWall()
-            repeat(5) { track.step(MountInputState(forward = true)) }
-            track.drive.speed shouldBe 0.0
-            track.at.z shouldBe 0.0
-            val before = track.probes
-            track.motion(RoadDrive(0f, .1)).drive.speed shouldBe 0.0
-            (track.probes - before <= 3) shouldBe true
-            repeat(5) { track.step(MountInputState(backward = true)) }
-            (track.at.z < -.3) shouldBe true
+            repeat(4) { track.step(MountInputState(forward = true)) }
+            val yaw = track.drive.yaw
+            (abs(yaw) >= 24f) shouldBe true
+            (abs(track.at.x) > .3) shouldBe true
+            track.step(MountInputState(forward = true, left = yaw > 0, right = yaw < 0))
+            (abs(track.drive.yaw) < abs(yaw)) shouldBe true
+            val reverse = ContactTrack(type, RoadDrive(0f))
+            reverse.frontWall()
+            repeat(6) { reverse.step(MountInputState(backward = true)) }
+            (reverse.at.z < -.3) shouldBe true
+            reverse.drive.yaw shouldBe 0f
         }
 
         "$type can turn either way after a head-on stop" {
@@ -298,8 +416,10 @@ class RoadContactTest : StringSpec({
                 val track = ContactTrack(type, RoadDrive(0f))
                 track.frontWall()
                 repeat(15) { track.step(MountInputState(forward = true, left = !right, right = right)) }
-                (abs(track.drive.yaw) > 15f) shouldBe true
-                (abs(track.at.x) > .5) shouldBe true
+                withClue("right=$right at ${track.at.x},${track.at.z} after ${track.drive}") {
+                    (abs(track.drive.yaw) > 15f) shouldBe true
+                    (abs(track.at.x) > .5) shouldBe true
+                }
             }
         }
 
@@ -307,12 +427,15 @@ class RoadContactTest : StringSpec({
             val track = ContactTrack(type, RoadDrive(-35f, .8))
             track.sideWall()
             track.frontWall()
-            repeat(5) { track.step(MountInputState(forward = true)) }
-            track.drive.speed shouldBe 0.0
-            track.at.x shouldBe 0.0
-            track.at.z shouldBe 0.0
-            repeat(6) { track.step(MountInputState(backward = true)) }
-            (track.at.x < 0.0 && track.at.z < 0.0) shouldBe true
+            repeat(25) { track.step(MountInputState(forward = true)) }
+            withClue("at ${track.at.x},${track.at.z} after ${track.drive}") {
+                (track.at.x < -2.0 || track.at.z < -2.0) shouldBe true
+            }
+            val reverse = ContactTrack(type, RoadDrive(-35f))
+            reverse.sideWall()
+            reverse.frontWall()
+            repeat(6) { reverse.step(MountInputState(backward = true)) }
+            (reverse.at.x < 0.0 && reverse.at.z < 0.0) shouldBe true
         }
 
         "$type keeps low steps native and respects both a low ceiling and unloaded chunks" {
@@ -339,7 +462,19 @@ class RoadContactTest : StringSpec({
 /** Re-run the actual three clearance checks after every carrier step, including the asymmetric driver seat. */
 private class ContactTrack(type: RoadVehicle, var drive: RoadDrive) {
     private val geometry = RoadGeometry(type)
-    private val world = mockk<World>()
+    private var radius = 500.0
+    private var unloaded = false
+    // Keep this long-running physics fixture stateless between probes. A recording
+    // mock retains each queried box and its full invocation stack until the run ends.
+    private val border = trackBorder()
+    private val world = Proxy.newProxyInstance(World::class.java.classLoader, arrayOf(World::class.java)) { _, method, args ->
+        when (method.name) {
+            "getWorldBorder" -> border
+            "isChunkLoaded" -> !unloaded || args[1] != 1
+            "hasCollisionsIn" -> collision(args.first() as BoundingBox)
+            else -> error("Unexpected world query $method")
+        }
+    } as World
     val at = Location(world, 0.0, 64.0, 0.0)
     private val barriers = mutableListOf<BoundingBox>()
     private var ground = BoundingBox(-100.0, 63.0, -100.0, 100.0, 64.0, 100.0)
@@ -353,15 +488,25 @@ private class ContactTrack(type: RoadVehicle, var drive: RoadDrive) {
         MountMotionTiming(Duration.ofMillis(1150), Duration.ofMillis(450), Duration.ofMillis(500))
     }
 
-    init {
-        every { world.isChunkLoaded(any<Int>(), any<Int>()) } returns true
-        every { world.hasCollisionsIn(any()) } answers {
-            val box = firstArg<BoundingBox>()
-            probes++
-            if (start.size < 3) start += box
-            val overHole = pothole && box.minX >= -1.0 && box.maxX <= 0.0 && box.minZ >= 8.0 && box.maxZ <= 9.0
-            (!overHole && ground.overlaps(box)) || barriers.any(box::overlaps)
+    private fun trackBorder() = Proxy.newProxyInstance(
+        WorldBorder::class.java.classLoader, arrayOf(WorldBorder::class.java),
+    ) { _, method, _ ->
+        when (method.name) {
+            "getCenter" -> Location(null, 0.0, 0.0, 0.0)
+            "getSize" -> radius * 2
+            else -> error("Unexpected border query $method")
         }
+    } as WorldBorder
+
+    private fun collision(box: BoundingBox): Boolean {
+        check(!unloaded || box.maxZ < 16) { "query in unloaded chunk" }
+        probes++
+        if (start.size < 3) start += box
+        val overHole = pothole && box.minX >= -1.0 && box.maxX <= 0.0 && box.minZ >= 8.0 && box.maxZ <= 9.0
+        return (!overHole && ground.overlaps(box)) || barriers.any(box::overlaps)
+    }
+
+    init {
         geometry.fits(at, drive.yaw) shouldBe true
         probes = 0
     }
@@ -374,6 +519,10 @@ private class ContactTrack(type: RoadVehicle, var drive: RoadDrive) {
 
     fun obstacle(min: Double, max: Double, direction: Int = 1, z: Double = if (direction > 0) 12.0 else -13.0, depth: Double = 1.0) {
         barriers += BoundingBox(min, 64.0, z, max, 68.0, z + depth)
+    }
+
+    fun block(min: Double, max: Double, near: Double, far: Double, bottom: Double, top: Double) {
+        barriers += BoundingBox(min, 64.0 + bottom, near, max, 64.0 + top, far)
     }
 
     fun sideWall(side: Int = 1, end: Double = 100.0) {
@@ -391,17 +540,21 @@ private class ContactTrack(type: RoadVehicle, var drive: RoadDrive) {
         barriers += BoundingBox(-100.0, 65.5, z, 100.0, 66.5, z + 1.0)
     }
 
-    fun unloadedAhead() {
-        at.z = 16.0 - start.maxOf { it.maxZ } - .0005
-        every { world.isChunkLoaded(any<Int>(), 1) } returns false
-        every { world.hasCollisionsIn(match { it.maxZ >= 16 }) } throws AssertionError("query in unloaded chunk")
+    fun border(radius: Double) {
+        this.radius = radius
     }
 
-    fun motion(desired: RoadDrive) = geometry.constrainRoadMotion(at, drive, desired)
+    fun unloadedAhead() {
+        at.z = 16.0 - start.maxOf { it.maxZ } - .0005
+        unloaded = true
+    }
+
+    fun motion(desired: RoadDrive) =
+        geometry.constrainRoadMotion(at, drive, desired, MountInputState(forward = desired.speed > 0, backward = desired.speed < 0))
 
     fun step(input: MountInputState, limit: Double = .8) {
         val desired = drive.advance(input, limit, timing, 1.0)
-        val motion = motion(desired)
+        val motion = geometry.constrainRoadMotion(at, drive, desired, input)
         (motion.velocity.length <= abs(desired.speed) + 1e-9) shouldBe true
         if (desired.steering == 0f) {
             // Paper sets the new rotation immediately and integrates velocity later.

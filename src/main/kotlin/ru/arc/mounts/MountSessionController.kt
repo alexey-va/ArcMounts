@@ -317,7 +317,11 @@ class MountSessionController internal constructor(
             return MountSpawnResult.SPAWN_FAILED
         }
         val hull = (definition.vehicle as? Craft)?.let(::CraftHull)
-        val start = if (hull == null) parkedAt else {
+        val geometry = (definition.vehicle as? RoadVehicle)?.let(::RoadGeometry)
+        val start = if (parkedAt != null && geometry != null) {
+            geometry.boardingSpot(parkedAt) { player.hasLineOfSight(it.clone().add(0.0, 1.2, 0.0)) }
+                ?: return MountSpawnResult.SPAWN_FAILED
+        } else if (hull == null) parkedAt else {
             val at = parkedAt?.clone() ?: player.location
             if (hull.craft == Craft.SUBMARINE) {
                 if (parkedAt == null && !hull.canFloat(at) && hull.waterAt(at)) {
@@ -334,7 +338,6 @@ class MountSessionController internal constructor(
         var model: VehicleModel? = null
         return try {
             configureEntity(spawned, definition, settings, player)
-            val geometry = (definition.vehicle as? RoadVehicle)?.let(::RoadGeometry)
             if (geometry != null && !geometry.fits(spawned.location, spawned.yaw) ||
                 parkedAt != null && spawned.wouldCollideUsing(spawned.boundingBox.clone().expandDirectional(0.0, 1.8 - spawned.height, 0.0))) {
                 spawned.remove()
@@ -507,11 +510,13 @@ class MountSessionController internal constructor(
                 (reason == MountRemovalReason.DOUBLE_SNEAK || reason == MountRemovalReason.DISMOUNTED)) {
                 effectLocation.yaw = session.bodyYaw
                 effectLocation.pitch = 0f
-                parking.park(player, session.definition, effectLocation, session.model, until) { driver ->
+                val road = session.model as? RoadVehicleModel
+                val stop = road?.geometry?.boardingSpot(effectLocation) ?: effectLocation
+                parking.park(player, session.definition, stop, session.model, until) { driver ->
                     val settings = refreshRoad(driver, session.definition, session.settings)
                     val remaining = session.expiresAtMillis - System.currentTimeMillis()
                     if (settings == null || remaining <= 0) MountSpawnResult.SPAWN_FAILED
-                    else spawnAt(driver, session.definition, settings, remaining, effectLocation)
+                    else spawnAt(driver, session.definition, settings, remaining, stop)
                 }
             } else session.model.close()
         } else if (effectLocation != null && effectLocation.world != null) {
@@ -876,7 +881,7 @@ class MountSessionController internal constructor(
             careBoostStatusProvider(session.playerId, nowMillis),
         )
         return (careBoostedSpeed * speedScale * sprint * abilitySpeed)
-            .coerceAtMost(config.maximumSpeedBlocksPerTick)
+            .coerceAtMost(if (session.definition.vehicle != null) config.maximumVehicleSpeedBlocksPerTick else config.maximumSpeedBlocksPerTick)
     }
 
     private fun driveCraft(player: Player, entity: LivingEntity, session: MountSession, model: CraftModel, now: Long) {
@@ -896,9 +901,13 @@ class MountSessionController internal constructor(
         val grounded = hull.craft == Craft.JET && hull.aboveGround(here, .065)
         val next = model.drive.advance(
             hull.craft, session.input, player.location.pitch, grounded, limit, session.definition.motion.resolve(config.motionTiming),
-            session.settings.handlingMultiplier, config.maximumVerticalSpeed, config.verticalSpeedRatio,
+            session.settings.handlingMultiplier,
+            if (hull.craft == Craft.JET) config.jetMaximumVerticalSpeed else config.maximumVerticalSpeed, config.verticalSpeedRatio,
         )
-        val motion = hull.move(here, model.drive, next, limit, (here.world.maxHeight + config.maximumHeightAboveWorld).toDouble())
+        val motion = hull.move(
+            here, model.drive, next, limit, (here.world.maxHeight + config.maximumHeightAboveWorld).toDouble(),
+            assist = session.input.forwardAxis > 0.0 && !session.input.left && !session.input.right,
+        )
         model.move(player, here, motion.drive, session.input, session.ticks, grounded)
         entity.velocity = motion.velocity.toBukkit()
         entity.fallDistance = 0f
@@ -911,7 +920,7 @@ class MountSessionController internal constructor(
         val timing = session.definition.motion.resolve(configProvider().motionTiming)
         val desired = road.drive.advance(session.input, maximumSpeed(session, now), timing, session.settings.handlingMultiplier)
         val here = entity.location
-        val (next, speed) = road.geometry.constrainRoadMotion(here, road.drive, desired)
+        val (next, speed) = road.geometry.constrainRoadMotion(here, road.drive, desired, session.input)
         road.move(player, here, next, session.input, session.ticks)
         entity.velocity = Vector(speed.x, entity.velocity.y, speed.z)
         entity.fallDistance = 0f
