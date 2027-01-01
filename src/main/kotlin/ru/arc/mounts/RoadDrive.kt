@@ -1,8 +1,11 @@
 package ru.arc.mounts
 
 import kotlin.math.abs
+import kotlin.math.atan
 import kotlin.math.cos
 import kotlin.math.sin
+
+private val MAX_BIKE_LEAN = Math.toRadians(34.0).toFloat()
 
 /** Signed speed follows the chassis. Braking through zero never turns the model around. */
 internal data class RoadDrive(
@@ -17,13 +20,25 @@ internal data class RoadDrive(
             return MotionVector(-sin(radians), 0.0, cos(radians))
         }
 
+    private fun yawChangeTo(next: RoadDrive) = (next.yaw - yaw + 180f).mod(360f) - 180f
+
     // A bend can turn the chassis without an A/D input. Show that turn on the
-    // front wheels and bike lean, without feeding it into the driver's next input.
+    // front wheels without feeding it into the driver's next input.
     fun wheelTurnTo(next: RoadDrive, bike: Boolean): Float {
         if (next.steering != 0f || next.speed == 0.0) return next.steering
-        val delta = (next.yaw - yaw + 180f).mod(360f) - 180f
-        val turn = (delta / if (bike) 13f else 9f).coerceIn(-1f, 1f)
+        val turn = (yawChangeTo(next) / if (bike) 13f else 9f).coerceIn(-1f, 1f)
         return if (next.speed < 0.0) -turn else turn
+    }
+
+    fun bikeLeanTo(next: RoadDrive, travel: Float, bank: Float): Float {
+        // Lateral acceleration follows signed road speed times the actual turn rate.
+        // A full turn at sprint reaches 34 degrees, leaving room under the exhaust.
+        val turn = (yawChangeTo(next) / 13f).coerceIn(-1f, 1f)
+        val target = if (travel * next.speed <= 0.0) 0f else
+            atan(.42f * travel * turn).coerceIn(-MAX_BIKE_LEAN, MAX_BIKE_LEAN)
+        // Ease the last few degrees and bound the rate during a fast left/right switch.
+        val updated = bank + ((target - bank) * .4f).coerceIn(-.16f, .16f)
+        return if (abs(updated) < .001f) 0f else updated
     }
 
     fun advance(

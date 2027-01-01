@@ -6,7 +6,7 @@ providers; this plugin consumes those services and owns mount gameplay.
 
 The two immutable Maven coordinates have independent versions:
 
-- Runtime plugin: `ru.ruscrafting:ArcMounts:0.1.32`
+- Runtime plugin: `ru.ruscrafting:ArcMounts:0.1.33`
 - Java API: `ru.ruscrafting.arc:arc-mounts-api:0.1.1`
 
 ARC shades the API at runtime. Add-ons compile against the API and must not
@@ -81,6 +81,12 @@ checks clearance under branches. If a drop leaves a wheel caught on a curb,
 the vehicle eases onto a clear patch at the same height, up to 1.5 blocks away.
 The assist needs solid ground and room for the body to turn. In a dead end,
 reverse with S.
+
+The Ducati leans into the actual turn, whether you use A/D, the camera or
+the obstacle assist. Its lean builds with road speed up to 34 degrees.
+The front and rear tyres have different widths, so the frame pitches
+slightly as the bike leans to keep both tyre shoulders on the road.
+The camera stays level. Parking immediately returns the bike upright.
 
 The automatic gearbox uses actual wheel travel for its sound. Listen for a
 rising pull, a short cut and a lower note after each shift. Lifting the

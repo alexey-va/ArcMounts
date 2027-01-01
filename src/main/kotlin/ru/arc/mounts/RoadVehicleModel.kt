@@ -11,6 +11,7 @@ import org.joml.Vector3f
 import ru.arc.paper.display.PaperPacketDisplays
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.sin
 
 internal val VehiclePart.wheel get() = name == "front" || name == "rear" || name == "wheel"
 
@@ -40,10 +41,18 @@ internal class RoadGeometry(val vehicle: RoadVehicle) {
         }
     }
 
+    // The front tyre is narrower. Across the 1.66-block wheelbase the shoulders
+    // support the leaning bike at about .068 (front) and .110 (rear) blocks off centre.
+    private fun tyrePitch(bank: Float) = .025f * abs(sin(bank))
+
     /** Local +Z points forward. The native carrier stands directly below the driver's pelvis. */
     fun offset(x: Float, y: Float, z: Float, yaw: Float, bank: Float = 0f): Vector3f {
         val p = if (bike) Vector3f(x, y, z) else Vector3f(x - .46f, y, z - .24f)
-        if (bike && bank != 0f) p.add(0f, -.91f, 0f).rotateZ(bank).add(0f, .91f, 0f)
+        if (bike && bank != 0f) {
+            // Centre the seat pan under the rider and roll onto the shoulders of both tyres.
+            val lean = sin(bank)
+            p.rotateZ(bank).rotateX(tyrePitch(bank)).add(.83f * lean, .09f * abs(lean), 0f)
+        }
         return p.rotateY(-yaw.radians())
     }
 
@@ -165,7 +174,8 @@ internal class RoadGeometry(val vehicle: RoadVehicle) {
         part: VehiclePart, yaw: Float, passengerY: Float, spin: Float, bank: Float, steer: Float, open: Boolean,
     ): Transformation {
         val position = offset(part.x, part.y, part.z, yaw, bank).sub(0f, passengerY, 0f)
-        val frame = Quaternionf().rotationY(-yaw.radians()).rotateZ(bank)
+        val frame = Quaternionf().rotationY(-yaw.radians())
+        if (bike && bank != 0f) frame.rotateX(tyrePitch(bank)).rotateZ(bank)
         val joint = Quaternionf()
         if (part.wheel) {
             if (part.z > 0) frame.rotateY(-steer * (if (bike) 7f else 21f).radians())
@@ -220,9 +230,7 @@ internal class RoadVehicleModel(
         val previousBank = bank
         val previousTurn = wheelTurn
         wheelTurn = drive.wheelTurnTo(next, geometry.bike)
-        val targetBank = if (geometry.bike) wheelTurn * abs(rolled).coerceAtMost(1f) * .32f else 0f
-        bank += (targetBank - bank) * .35f
-        if (abs(bank) < .001f) bank = 0f
+        if (geometry.bike) bank = drive.bikeLeanTo(next, travel.toFloat(), bank)
         val changed = bank != previousBank || wheelTurn != previousTurn || drive != next || rolled != 0f
         drive = next
         if (changed) handles.forEach { (part, handle) -> handle.transformation = pose(part) }
