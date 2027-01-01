@@ -19,6 +19,7 @@ internal class RoadGeometry(val vehicle: RoadVehicle) {
     var bypass: RoadBypass? = null
     var wallCourse: RoadTurn? = null
     var retryTicks = 0
+    var rollOut: Location? = null
     val bike = vehicle == RoadVehicle.DUCATI
     val scale = if (bike) 1f else 2f
     val radius = if (bike) .36f else .397f
@@ -59,6 +60,32 @@ internal class RoadGeometry(val vehicle: RoadVehicle) {
         val zWorld = at.z + point.z
         val height = if (z == 0f) (if (bike) 2.15 else 1.74) else 1.14
         return BoundingBox(x - clearance, y + 1.01, zWorld - clearance, x + clearance, y + height, zWorld + clearance)
+    }
+
+    /** A drop can leave an overhang in a curb even though the carrier itself is clear. */
+    fun overhangCaught(at: Location, yaw: Float): Boolean {
+        val space = VehicleClearance(at.world)
+        var caught = false
+        for (z in zones) {
+            val box = bounds(at, yaw, z)
+            if (!space.inside(box) || !at.world.loaded(box)) return false
+            if (at.world.hasCollisionsIn(box)) {
+                if (z == 0f) return false
+                caught = true
+            }
+        }
+        return caught
+    }
+
+    /** Only the already clipped end may come out of a block. Check the rider for the full sweep. */
+    fun clearExit(at: Location, yaw: Float, delta: MotionVector): Boolean {
+        val space = VehicleClearance(at.world)
+        if (!space.path(seatBox(at), delta)) return false
+        return zones.all { z ->
+            val box = bounds(at, yaw, z)
+            if (!space.inside(box) || !at.world.loaded(box)) return@all false
+            z != 0f && at.world.hasCollisionsIn(box) || space.path(box, delta)
+        }
     }
 
     // The carrier is deliberately narrow to set the seat height. Check both ends of the vehicle
@@ -180,6 +207,8 @@ internal class RoadVehicleModel(
     override fun parkingOffset(z: Float, yaw: Float) = geometry.offset(0f, .02f, z, yaw)
 
     override fun startEngine(driver: Player) = playEngine(driver, EngineSound("start", .52f))
+
+    fun descendedTo(location: Location): Boolean = last.y > location.y + .001
 
     fun move(driver: Player, location: Location, next: RoadDrive, input: MountInputState, tick: Long) {
         val axis = drive.forward

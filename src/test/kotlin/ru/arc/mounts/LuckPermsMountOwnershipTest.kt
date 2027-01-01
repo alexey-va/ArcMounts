@@ -67,6 +67,17 @@ class LuckPermsMountOwnershipTest : StringSpec({
         every { permissions.checkPermission(mount.levelPermission(2)) } returns Tristate.FALSE
         ownership.profile(operator, mount).level shouldBe 0
 
+        val catalog = bundledMountCatalog()
+        val bike = checkNotNull(catalog["ducati"])
+        every { permissions.checkPermission(bike.steerByLookPermission) } returns Tristate.TRUE
+        ownership.profile(operator, bike).steerByLook shouldBe false
+        every { user.nodes } returns setOf(permissionNode(bike.steerByLookPermission), permissionNode(mount.steerByLookPermission))
+        ownership.profile(operator, bike) shouldBe MountProfile(0, false, false, steerByLook = true)
+        ownership.profile(operator, checkNotNull(catalog["vesta"])).steerByLook shouldBe false
+        ownership.profile(operator, mount).steerByLook shouldBe false
+        isMountOwnedPermission(bike, bike.steerByLookPermission) shouldBe true
+        isMountOwnedPermission(mount, mount.steerByLookPermission) shouldBe false
+
         // A whole list adds one contextual lookup and one direct node read, even with many skins.
         val second = mount.copy(id = "other")
         val active = permissionNode(mount.activeSkinPermission("baby"))
@@ -93,6 +104,7 @@ class LuckPermsMountOwnershipTest : StringSpec({
         try {
             val playerId = UUID.randomUUID()
             val catalog = bundledMountCatalog()
+            val bike = checkNotNull(catalog["ducati"])
             val happyGhast = checkNotNull(catalog["happy_ghast"])
             val happySizes = happyGhast.sizeOptions.filter(MountSizeOptionDefinition::grantOnly)
             happySizes.map(MountSizeOptionDefinition::id).toSet() shouldBe setOf("keychain", "colossal")
@@ -119,6 +131,7 @@ class LuckPermsMountOwnershipTest : StringSpec({
                 happyGhast.speedTuningPermission(80),
                 happyGhast.sizeTuningPermission("standard"),
                 favoriteMountPermission(happyGhast.id),
+                bike.steerByLookPermission,
                 "unrelated.permission",
             )
             val stored = selectedAndUnrelated.associateWith(::permissionNode).toMutableMap()
@@ -173,13 +186,22 @@ class LuckPermsMountOwnershipTest : StringSpec({
             selectedAndUnrelated.all { it in stored } shouldBe true
             verify(exactly = 2) { userManager.modifyUser(playerId, any<Consumer<in User>>()) }
             verify(exactly = 0) { nodeMap.remove(any<Node>()) }
+
+            every { nodeMap.remove(any<Node>()) } answers {
+                stored.remove(firstArg<PermissionNode>().permission)
+                DataMutateResult.SUCCESS
+            }
+            ownership.setSteerByLook(playerId, bike, false).join()
+            stored.keys shouldBe afterFirstGrant - bike.steerByLookPermission
+            ownership.setSteerByLook(playerId, bike, true).join()
+            stored.keys shouldBe afterFirstGrant
         } finally {
             unmockkStatic(PermissionNode::class)
         }
     }
 })
 
-private fun bundledMountCatalog(): MountCatalog {
+internal fun bundledMountCatalog(): MountCatalog {
     val dataPath = Files.createTempDirectory("arc-mount-ownership-grant-all-")
     val moduleDir = Files.createDirectories(dataPath.resolve("modules"))
     val resource = checkNotNull(LuckPermsMountOwnershipTest::class.java.getResourceAsStream("/modules/mounts.yml"))

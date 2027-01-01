@@ -211,6 +211,19 @@ class MountSessionController internal constructor(
         )
     }
 
+    /** Steering also applies to a test ride whose level and skin can differ from the owner's profile. */
+    internal fun reconcileSteering(playerId: UUID, expectedMountId: String, enabled: Boolean): MountSessionUpdateResult {
+        val session = sessionsByPlayer[playerId] ?: return MountSessionUpdateResult.NO_ACTIVE_SESSION
+        if (session.definition.id != expectedMountId || session.definition.vehicle == null) {
+            return MountSessionUpdateResult.DIFFERENT_MOUNT
+        }
+        if (session.stopping || plugin.server.getEntity(session.entityId)?.isValid != true) {
+            return MountSessionUpdateResult.ENTITY_MISSING
+        }
+        session.settings = session.settings.copy(steerByLook = enabled)
+        return MountSessionUpdateResult.APPLIED
+    }
+
     fun reconcileSettings(
         playerId: UUID,
         expectedMountId: String,
@@ -407,6 +420,12 @@ class MountSessionController internal constructor(
             }
             val (controlsKey, controlsFallback) =
                 when {
+                    settings.steerByLook && definition.vehicle is RoadVehicle -> "road-look-controls" to
+                        "<white>W <gray>по взгляду · <white>S <gray>назад · <ctrl> <gray>ускорение · 2×<shift> <gray>выход"
+                    settings.steerByLook && definition.vehicle == Craft.JET -> "jet-look-controls" to
+                        "<white>W <gray>по взгляду · <space> <gray>взлёт · <ctrl> <gray>форсаж · 2×<shift> <gray>выход"
+                    settings.steerByLook && definition.vehicle == Craft.SUBMARINE -> "submarine-look-controls" to
+                        "<white>W <gray>по взгляду · <space> <gray>всплыть · <ctrl> <gray>форсаж · 2×<shift> <gray>выход"
                     definition.vehicle == Craft.JET -> "jet-controls" to
                         "<white>WASD <gray>· <space> <gray>взлёт · <ctrl> <gray>форсаж · 2×<shift> <gray>выход"
                     definition.vehicle == Craft.SUBMARINE -> "submarine-controls" to
@@ -899,10 +918,12 @@ class MountSessionController internal constructor(
         val config = configProvider()
         val limit = maximumSpeed(session, now)
         val grounded = hull.craft == Craft.JET && hull.aboveGround(here, .065)
+        val camera = player.location
         val next = model.drive.advance(
-            hull.craft, session.input, player.location.pitch, grounded, limit, session.definition.motion.resolve(config.motionTiming),
+            hull.craft, session.input, camera.pitch, grounded, limit, session.definition.motion.resolve(config.motionTiming),
             session.settings.handlingMultiplier,
             if (hull.craft == Craft.JET) config.jetMaximumVerticalSpeed else config.maximumVerticalSpeed, config.verticalSpeedRatio,
+            lookYaw = camera.yaw.takeIf { session.settings.steerByLook },
         )
         val motion = hull.move(
             here, model.drive, next, limit, (here.world.maxHeight + config.maximumHeightAboveWorld).toDouble(),
@@ -918,9 +939,14 @@ class MountSessionController internal constructor(
 
     private fun driveRoad(player: Player, entity: LivingEntity, session: MountSession, road: RoadVehicleModel, now: Long) {
         val timing = session.definition.motion.resolve(configProvider().motionTiming)
-        val desired = road.drive.advance(session.input, maximumSpeed(session, now), timing, session.settings.handlingMultiplier)
+        val desired = road.drive.advance(
+            session.input, maximumSpeed(session, now), timing, session.settings.handlingMultiplier,
+            lookYaw = if (session.settings.steerByLook) player.location.yaw else null,
+        )
         val here = entity.location
-        val (next, speed) = road.geometry.constrainRoadMotion(here, road.drive, desired, session.input)
+        val (next, speed) = road.geometry.constrainRoadMotion(
+            here, road.drive, desired, session.input, landed = road.descendedTo(here) && entity.isOnGround,
+        )
         road.move(player, here, next, session.input, session.ticks)
         entity.velocity = Vector(speed.x, entity.velocity.y, speed.z)
         entity.fallDistance = 0f

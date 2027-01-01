@@ -9,6 +9,7 @@ internal data class RoadDrive(
     val yaw: Float,
     val speed: Double = 0.0,
     val steering: Float = 0f,
+    val lookTarget: Float? = null,
 ) {
     val forward: MotionVector
         get() {
@@ -25,7 +26,9 @@ internal data class RoadDrive(
         return if (next.speed < 0.0) -turn else turn
     }
 
-    fun advance(input: MountInputState, limit: Double, timing: MountMotionTiming, handling: Double): RoadDrive {
+    fun advance(
+        input: MountInputState, limit: Double, timing: MountMotionTiming, handling: Double, lookYaw: Float? = null,
+    ): RoadDrive {
         // Use the ordinary mount acceleration, coasting and brake response along the local axle.
         val requested = input.forwardAxis * limit * if (input.forwardAxis < 0) 0.32 else 1.0
         val longitudinal = MountMotion.advance(
@@ -33,9 +36,15 @@ internal data class RoadDrive(
             MotionVector(0.0, 0.0, requested), timing, handling,
         ).velocity.z
         val steer = steering + (input.strafeAxis.toFloat() - steering) * 0.45f
-        val turn = if (abs(steer) < 0.01f) 0f else steer
+        val camera = lookYaw?.takeIf { it.isFinite() && !input.left && !input.right }
+        val target = camera?.takeIf { input.forwardAxis > 0.0 && longitudinal > 0.0 }
+        val turn = if (camera != null || abs(steer) < 0.01f) 0f else steer
         val degreesPerTick = 90.0 * handling * 50.0 / timing.turnTime.toMillis().coerceAtLeast(50L)
-        val delta = turn * degreesPerTick * (longitudinal / 0.45).coerceIn(-1.0, 1.0)
-        return RoadDrive(((yaw + delta + 180.0).mod(360.0) - 180.0).toFloat(), longitudinal, turn)
+        val rate = degreesPerTick * (longitudinal / 0.45).coerceIn(-1.0, 1.0)
+        val delta = if (target == null) turn * rate else {
+            val step = minOf(rate, 12.0)
+            ((target.toDouble() - yaw + 180.0).mod(360.0) - 180.0).coerceIn(-step, step)
+        }
+        return RoadDrive(((yaw + delta + 180.0).mod(360.0) - 180.0).toFloat(), longitudinal, turn, target)
     }
 }

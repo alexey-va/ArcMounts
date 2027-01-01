@@ -56,7 +56,7 @@ class MountCommand(
                     showOverview(sender)
                     return true
                 }
-                if (args.size == 1 || !sender.hasPermission(ADMIN_PERMISSION)) {
+                if (args.size == 1 || !sender.hasPermission(MOUNT_ADMIN_PERMISSION)) {
                     sender.sendMessage(MountText.noPermissions())
                     return true
                 }
@@ -195,7 +195,7 @@ class MountCommand(
                         skin = skin,
                         glow = false,
                         abilityUpgrades = mount.abilities.upgrades,
-                    ),
+                    ).withVehicleSteering(player, mount, ownership),
                 // Personal vehicles have no merchant listing. Let an admin take a normal ride without granting ownership.
                 durationMillis = if (mount.vehicle != null) config().sessionDuration.toMillis() else config().adminSessionDuration.toMillis(),
             )
@@ -357,7 +357,7 @@ class MountCommand(
         sender.sendMessage(TextUtils.mm(
             "<gold>Маунты <gray>· <white>В каталоге — ${catalog().all.size}. Поездок — ${sessions.activeSessionCount()}.", true,
         ))
-        if (!sender.hasPermission(ADMIN_PERMISSION)) return
+        if (!sender.hasPermission(MOUNT_ADMIN_PERMISSION)) return
         if (sender is Player) sender.sendMessage(TextUtils.mm("<yellow>/mount admin summon маунт <gray>— пробная поездка", true))
         sender.sendMessage(TextUtils.mm("<yellow>/mount admin help <gray>— выдача и отзыв прав", true))
     }
@@ -405,7 +405,7 @@ class MountCommand(
                 "pack" -> return catalog().all.filter { it.transferable }.map { it.id }.matching(args[1])
             }
         }
-        if (!args[0].equals("admin", ignoreCase = true) || !sender.hasPermission(ADMIN_PERMISSION)) return emptyList()
+        if (!args[0].equals("admin", ignoreCase = true) || !sender.hasPermission(MOUNT_ADMIN_PERMISSION)) return emptyList()
         if (args.size == 2) return (listOf("grant-all", "revoke-all", "grant", "revoke", "help") +
             if (sender is Player) listOf("summon") else emptyList()).matching(args[1])
         return when (args[1].lowercase(Locale.ROOT)) {
@@ -479,12 +479,10 @@ private fun <T> failedFuture(failure: Throwable): CompletableFuture<T> = Complet
 private fun Collection<String>.matching(prefix: String): List<String> =
     filter { it.startsWith(prefix, ignoreCase = true) }.sorted()
 
-private const val ADMIN_PERMISSION = "arc.mounts.admin"
-
 private fun CommandSender.isLocalMountConsole() = this is ConsoleCommandSender && this !is RemoteConsoleCommandSender
 
 private fun CommandSender.canViewMountAdmin() = isLocalMountConsole() ||
-    this is Player && isOnline && hasPermission("arc.mounts.use") && hasPermission(ADMIN_PERMISSION)
+    this is Player && isOnline && hasPermission("arc.mounts.use") && hasPermission(MOUNT_ADMIN_PERMISSION)
 
 private fun CommandSender.handleMountDebug(args: Array<out String>, snapshot: () -> String): Boolean {
     if (args.firstOrNull().equals("debug", true)) {

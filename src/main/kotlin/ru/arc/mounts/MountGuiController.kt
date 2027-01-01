@@ -107,6 +107,7 @@ private class MountMenuHolder(
     val listView: MountListView? = null,
     val levelOffer: LevelOffer? = null,
     var purchasePending: Boolean = false,
+    val steeringOnly: Boolean = false,
     val mountsBySlot: Map<Int, String> = emptyMap(),
     val skinsBySlot: Map<Int, String> = emptyMap(),
     val abilitiesBySlot: Map<Int, String> = emptyMap(),
@@ -269,7 +270,12 @@ class MountGuiController(
         }
         val entries = pageMounts.map { mount ->
             val icon = view.icons.getOrPut(mount.id) {
-                items.mountIcon(mount, view.profiles.getValue(mount.id), favorite = mount.id == view.favoriteId, purpose = purpose)
+                val profile = view.profiles.getValue(mount.id)
+                items.mountIcon(
+                    mount, profile, favorite = mount.id == view.favoriteId, purpose = purpose,
+                    trialSteering = !profile.unlocked && purpose == MountListPurpose.COLLECTION &&
+                        subject(player).canTuneSteering(mount, profile),
+                )
             }
             PaperMenuEntry(icon, onClick = handler)
         }
@@ -319,11 +325,11 @@ class MountGuiController(
         val config = configProvider()
         val mount = catalogProvider()[mountId] ?: return openList(player)
         val profile = ownership.profile(subject(player), mount)
-        if (!profile.unlocked) return openList(player)
+        if (!profile.unlocked && !subject(player).canTuneSteering(mount, profile)) return openList(player)
         val tuning = config.tuning
-        val showStep = mount.movement == MountMovement.WALKING
-        val showSize = mount.sizeOptions.size > 1
-        val showAbilities = mount.abilities.upgrades.isNotEmpty()
+        val showStep = profile.unlocked && mount.movement == MountMovement.WALKING
+        val showSize = profile.unlocked && mount.sizeOptions.size > 1
+        val showAbilities = profile.unlocked && mount.abilities.upgrades.isNotEmpty()
         val menuId = MountMenuConfiguration.cardId(showStep, showSize, showAbilities)
         val layout = menuRuntime.current().catalog.require(menuId)
         fun <T> options(group: String, values: List<T>): Map<Int, T> {
@@ -334,7 +340,7 @@ class MountGuiController(
         val speedSlots = options("speed", tuning.speedPercentages)
         val stepSlots = if (showStep) options("step", tuning.walkingStepHeightsHundredths) else emptyMap()
         val sizeSlots = if (showSize) options("size", mount.sizeOptions.map { it.id }) else emptyMap()
-        val abilitySlots = options("ability", mount.abilities.upgrades.map { it.id })
+        val abilitySlots = if (showAbilities) options("ability", mount.abilities.upgrades.map { it.id }) else emptyMap()
         val purpose = parent?.purpose ?: MountListPurpose.COLLECTION
         val purchaseAllowed = purchaseContextAllowed(player, purpose)
         val holder = MountMenuHolder(
@@ -342,7 +348,8 @@ class MountGuiController(
             menuId,
             mount.id,
             purpose = purpose,
-            levelOffer = if (purchaseAllowed && config.purchasesEnabled) mount.nextOffer(profile) else null,
+            steeringOnly = !profile.unlocked,
+            levelOffer = if (profile.unlocked && purchaseAllowed && config.purchasesEnabled) mount.nextOffer(profile) else null,
             abilitiesBySlot = abilitySlots,
             speedPercentagesBySlot = speedSlots,
             stepHeightsBySlot = stepSlots,
@@ -351,7 +358,19 @@ class MountGuiController(
         )
         val inventory = frame(holder, config.detailTitle.replace("<mount>", escape(mount.displayName)), full = false)
         val favoriteId = summons.favoriteMountId(player.uniqueId)
-        inventory.setItem(layout.slot("icon").index, items.mountIcon(mount, profile, detailed = true, favorite = mount.id == favoriteId))
+        inventory.setItem(layout.slot("icon").index, items.mountIcon(
+            mount, profile, detailed = true, favorite = mount.id == favoriteId, trialSteering = holder.steeringOnly,
+        ))
+        if (parent != null) inventory.setItem(layout.slot("back").index, backItem())
+        if (mount.vehicle != null) {
+            inventory.setItem(layout.slot("rider-view").index, items.steeringItem(profile.steerByLook))
+            // A trial ride has no ownership. Expose only its independent steering preference.
+            if (holder.steeringOnly) {
+                show(player, holder)
+                click(player)
+                return
+            }
+        }
         inventory.setItem(layout.slot("favorite").index, items.favoriteItem(profile, mount.id == favoriteId))
         if (config.quickSummonWhistle) inventory.setItem(layout.slot("whistle").index, items.whistleMenuItem(player, favoriteId))
         inventory.setItem(layout.slot("upgrade").index, items.levelsItem(mount, profile, purchaseAvailable = purchaseAllowed))
@@ -379,7 +398,6 @@ class MountGuiController(
                 inventory.setItem(slot, items.sizeTuningItem(mount, profile, option, column = slot % 9 - 1, merchantAvailable = purchaseAllowed))
             }
         }
-        if (parent != null) inventory.setItem(layout.slot("back").index, backItem())
         // A fast second physical click must not buy the next, more expensive tier.
         if (justUpgraded && holder.levelOffer != null) {
             holder.purchasePending = true
@@ -630,6 +648,8 @@ class MountGuiController(
         val profile = ownership.profile(subject(player), mount)
         if (holder.listView?.profiles?.get(mount.id)?.unlocked != profile.unlocked) return reopenHolder(player, holder)
         when {
+            !profile.unlocked && holder.purpose == MountListPurpose.COLLECTION && event.click == ClickType.RIGHT &&
+                subject(player).canTuneSteering(mount, profile) -> openDetail(player, mount.id, holder)
             !profile.unlocked -> {
                 if (holder.purpose == MountListPurpose.SHOP && event.click == ClickType.LEFT &&
                     mount.price(1) != null && requireMerchantForPurchase(player, holder)
@@ -671,6 +691,19 @@ class MountGuiController(
         }
         val mount = holder.mountId?.let(catalogProvider()::get) ?: return openList(player)
         val profile = ownership.profile(subject(player), mount)
+        if (mount.vehicle != null && slot == layout.slot("rider-view").index) {
+            val viewer = subject(player)
+            if (!viewer.canTuneSteering(mount, profile)) return reopenHolder(player, holder.parent)
+            if (holder.purchasePending || previousHolder(player) !== holder) return
+            holder.purchasePending = true
+            val enabled = !profile.steerByLook
+            purchases.setSteerByLook(viewer, mount, enabled) { result ->
+                holder.purchasePending = false
+                handlePurchaseResult(player, mount, result, holder, steering = enabled)
+            }
+            return
+        }
+        if (holder.steeringOnly) return
         if (!profile.unlocked) return reopenHolder(player, holder.parent)
         val tuning = configProvider().tuning
         when (slot) {
@@ -864,12 +897,14 @@ class MountGuiController(
         result: MountPurchaseResult,
         holder: MountMenuHolder,
         directLevel: Boolean = false,
+        steering: Boolean? = null,
     ) {
         if (!active || !player.isOnline) return
         val purchase = directLevel || holder.screen == MountScreen.CONFIRM
         when (result) {
             MountPurchaseResult.Success -> {
-                val update = summons.refreshActive(player, mount)
+                val update = if (steering == null) summons.refreshActive(player, mount)
+                    else summons.applySteering(player, mount, steering)
                 val (path, fallback) =
                     if (purchase && update == MountSessionUpdateResult.UNSAFE_APPEARANCE) {
                         "purchase-success-next-summon" to

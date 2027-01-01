@@ -6,7 +6,7 @@ providers; this plugin consumes those services and owns mount gameplay.
 
 The two immutable Maven coordinates have independent versions:
 
-- Runtime plugin: `ru.ruscrafting:ArcMounts:0.1.31`
+- Runtime plugin: `ru.ruscrafting:ArcMounts:0.1.32`
 - Java API: `ru.ruscrafting.arc:arc-mounts-api:0.1.1`
 
 ARC shades the API at runtime. Add-ons compile against the API and must not
@@ -31,7 +31,19 @@ For example, `/mount admin grant level PlayerName jet 3` unlocks the jet.
 
 Hold W to let the vehicle steer around obstacles. It returns to its original
 course after a short obstacle when the exit is clear. At a long wall it turns
-toward the nearer open end when it can see one. A/D override the assist. The mouse stays free.
+toward the nearer open end when it can see one. A/D override the assist.
+
+The default mode keeps horizontal steering on A/D. Right-click a vehicle in
+`/mount` or open `/mount view ducati`, then click **Управление клавишами** to
+steer by looking. Hold W and turn the camera to change course. When the camera
+points into a wall, the vehicle follows the wall until it clears the corner.
+Look away to leave the wall. A/D take priority and S keeps its usual function.
+Click **Управление по взгляду** to restore free horizontal look.
+
+The setting applies to the current ride and is saved separately per player
+and vehicle in `arc.mounts.<id>.tuning.steer-by-look`. A test rider with
+`arc.mounts.use` and `arc.mounts.admin` can set it without unlocking a level.
+Test ride cards for unowned vehicles offer only this setting.
 
 With the bundled settings at level 3 and 20 TPS, straight-line speed in
 blocks per second is 28.8 / 33.1 on the Ducati, 25.0 / 28.7 in the Vesta,
@@ -65,8 +77,10 @@ and overlaps the next one by four ticks. Publish the pack before activation.
 
 W accelerates, S brakes and reverses, A/D steer, sprint boosts speed and the
 mouse controls the camera. Before the carrier climbs a step the vehicle
-checks clearance under branches. The assist needs solid ground and room
-for the body to turn. In a dead end, reverse with S.
+checks clearance under branches. If a drop leaves a wheel caught on a curb,
+the vehicle eases onto a clear patch at the same height, up to 1.5 blocks away.
+The assist needs solid ground and room for the body to turn. In a dead end,
+reverse with S.
 
 The automatic gearbox uses actual wheel travel for its sound. Listen for a
 rising pull, a short cut and a lower note after each shift. Lifting the

@@ -78,6 +78,7 @@ internal class MountGuiItems(
         detailed: Boolean = false,
         favorite: Boolean = false,
         purpose: MountListPurpose = MountListPurpose.COLLECTION,
+        trialSteering: Boolean = false,
     ): ItemStack {
         val rarity = rarity(mount.rarity)
         val vehicle = mount.vehicle
@@ -118,6 +119,10 @@ internal class MountGuiItems(
                     } else {
                         addAll(copyLines("list.mount-locked-core",
                             listOf("<type-value> <#8c8c8c>· <rarity>", "<#e6fff3><acquisition>"), *commonValues))
+                        if (trialSteering) {
+                            add("")
+                            add(copy("list.trial-steering-footer", "<rmb><#e6fff3> — настроить управление"))
+                        }
                         mount.price(1)?.let { basePrice ->
                             add(priceLine("Цена первого уровня", basePrice.toExactMinor(), mount.currency))
                             if (purpose == MountListPurpose.SHOP) {
@@ -139,6 +144,8 @@ internal class MountGuiItems(
                     add(
                         if (profile.unlocked) {
                             state.getOrElse(1) { "<#2bba43>✔ Получен" }
+                        } else if (trialSteering) {
+                            copy("detail.trial-ride", "<#92bed8>Пробная поездка")
                         } else {
                             copy("detail.mount-locked-state", "<#c42323>✘ Не получен")
                         },
@@ -731,6 +738,28 @@ internal class MountGuiItems(
                     }
                 }
             },
+        )
+    }
+
+    fun steeringItem(byLook: Boolean): ItemStack {
+        val mode = if (byLook) "look" else "keys"
+        return styledItem(
+            // The resource pack uses an open eye for VIEW and a crossed eye for VIEW_AUTO.
+            if (byLook) MountGuiItemRole.VIEW else MountGuiItemRole.VIEW_AUTO,
+            if (byLook) Material.ENDER_EYE else Material.COMPASS,
+            copy("progression.steering-$mode-name",
+                if (byLook) "<#2bba43>Управление по взгляду" else "<#92bed8>Управление клавишами"),
+            copyLines("progression.steering-$mode-lore", if (byLook) listOf(
+                "<white>W<#b8b8b8> — вперёд по взгляду.",
+                "<white>A/D<#b8b8b8> — ручной поворот.",
+                "",
+                "<lmb><#e6fff3> — рулить клавишами",
+            ) else listOf(
+                "<white>A/D<#b8b8b8> — поворот влево и вправо.",
+                "<#b8b8b8>Камерой можно осматриваться.",
+                "",
+                "<lmb><#e6fff3> — рулить по взгляду",
+            )),
         )
     }
 

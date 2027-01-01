@@ -76,6 +76,9 @@ class MountSummonService(
         )
     }
 
+    internal fun applySteering(player: Player, mount: MountDefinition, enabled: Boolean): MountSessionUpdateResult =
+        sessions.reconcileSteering(player.uniqueId, mount.id, enabled)
+
     fun sendFeedback(player: Player, outcome: MountSummonOutcome) {
         val (path, fallback) =
             when (outcome) {
@@ -120,7 +123,17 @@ internal fun runtimeSettings(
         glow = profile.glowEnabled,
         abilityUpgrades = mount.abilities.upgrades.filter { profile.ownsAbility(it.id) },
         riderViewAutoHide = mount.effectiveRiderViewAutoHide(profile),
+        steerByLook = mount.vehicle != null && profile.steerByLook,
     )
+}
+
+/** A trial ride keeps the requested level and appearance even when its driver owns a different level. */
+internal fun MountRuntimeSettings.withVehicleSteering(
+    player: Player, mount: MountDefinition, ownership: MountOwnership,
+): MountRuntimeSettings {
+    if (mount.vehicle == null) return this
+    val subject = MountPermissionSubject(player.uniqueId, player.name, player::hasPermission)
+    return copy(steerByLook = ownership.profile(subject, mount).steerByLook)
 }
 
 private fun MountSpawnResult.toSummonOutcome(): MountSummonOutcome =

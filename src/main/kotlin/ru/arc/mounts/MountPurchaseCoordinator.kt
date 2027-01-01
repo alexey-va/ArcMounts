@@ -259,6 +259,20 @@ class MountPurchaseCoordinator(
         }
     }
 
+    fun setSteerByLook(
+        subject: MountPermissionSubject,
+        mount: MountDefinition,
+        enabled: Boolean,
+        callback: (MountPurchaseResult) -> Unit,
+    ) {
+        val profile = ownership.profile(subject, mount)
+        if (!subject.canTuneSteering(mount, profile)) return callback(MountPurchaseResult.NotUnlocked)
+        if (profile.steerByLook == enabled) return callback(MountPurchaseResult.AlreadyOwned)
+        runSetting(subject.uniqueId, callback) {
+            ownership.setSteerByLook(subject.uniqueId, mount, enabled)
+        }
+    }
+
     fun recover(catalog: MountCatalog, onManualReview: (MountPurchaseJournalRecord) -> Unit) {
         onMain { recoverRecords(catalog, onManualReview) }
     }

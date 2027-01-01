@@ -620,6 +620,7 @@ data class MountDefinition(
     val sizeTuningPermissionPrefix: String get() = "arc.mounts.$id.tuning.size."
     val sizeOwnershipPermissionPrefix: String get() = "arc.mounts.$id.size."
     val riderViewTuningPermissionPrefix: String get() = "arc.mounts.$id.tuning.rider-view."
+    val steerByLookPermission: String get() = "arc.mounts.$id.tuning.steer-by-look"
 
     fun speedTuningPermission(percentage: Int): String = "$speedTuningPermissionPrefix$percentage"
 
@@ -676,6 +677,7 @@ class MountCatalog(definitions: Collection<MountDefinition>) {
 }
 
 internal const val MOUNT_FAVORITE_PERMISSION_PREFIX = "arc.mounts.favorite."
+internal const val MOUNT_ADMIN_PERMISSION = "arc.mounts.admin"
 
 internal fun favoriteMountPermission(mountId: String): String {
     require(MountDefinition.validId(mountId)) { "Invalid favorite mount id: $mountId" }
@@ -686,7 +688,10 @@ data class MountPermissionSubject(
     val uniqueId: UUID,
     val name: String,
     val hasPermission: (String) -> Boolean,
-)
+) {
+    internal fun canTuneSteering(mount: MountDefinition, profile: MountProfile): Boolean =
+        mount.vehicle != null && hasPermission("arc.mounts.use") && (profile.unlocked || hasPermission(MOUNT_ADMIN_PERMISSION))
+}
 
 data class MountProfile(
     val level: Int,
@@ -700,6 +705,7 @@ data class MountProfile(
     val selectedStepHeightHundredths: Int? = null,
     val selectedSizeId: String? = null,
     val riderViewAutoHide: Boolean? = null,
+    val steerByLook: Boolean = false,
 ) {
     val unlocked: Boolean get() = level > 0
     val glowEnabled: Boolean get() = glowOwned && !glowDisabled
@@ -721,6 +727,7 @@ data class MountRuntimeSettings(
     val glow: Boolean,
     val abilityUpgrades: List<MountAbilityUpgradeDefinition>,
     val riderViewAutoHide: Boolean = false,
+    val steerByLook: Boolean = false,
 ) {
     // Spawn and live changes validate the full appearance. A view update only needs its scale.
     internal fun appearanceScale(default: MountAppearance): Double = (skin?.appearance ?: default).scale * scaleMultiplier
@@ -798,6 +805,9 @@ interface MountOwnership {
 
     fun setRiderViewAutoHide(playerId: UUID, mount: MountDefinition, enabled: Boolean): CompletableFuture<Void> =
         CompletableFuture.failedFuture(UnsupportedOperationException("Mount rider-view tuning persistence is unavailable"))
+
+    fun setSteerByLook(playerId: UUID, mount: MountDefinition, enabled: Boolean): CompletableFuture<Void> =
+        CompletableFuture.failedFuture(UnsupportedOperationException("Vehicle steering persistence is unavailable"))
 
     fun hasDirectPermission(playerId: UUID, permission: String): CompletableFuture<Boolean>
 
@@ -976,7 +986,7 @@ object MountMotion {
     private const val REVERSE_DOT_THRESHOLD = -0.5
 }
 
-private fun MotionVector.dot(other: MotionVector): Double = x * other.x + y * other.y + z * other.z
+internal fun MotionVector.dot(other: MotionVector): Double = x * other.x + y * other.y + z * other.z
 
 private fun validateMotionDuration(duration: Duration, name: String) {
     require(!duration.isNegative && duration <= MAX_MOTION_RESPONSE_TIME) {

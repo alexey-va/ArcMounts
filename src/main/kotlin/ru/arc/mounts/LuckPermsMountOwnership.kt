@@ -99,6 +99,7 @@ class LuckPermsMountOwnership(private val luckPerms: LuckPerms) : MountOwnership
             selectedStepHeightHundredths = selectedStepHeightHundredths,
             selectedSizeId = selectedSizeId,
             riderViewAutoHide = riderViewAutoHide,
+            steerByLook = mount.vehicle != null && hasDirectPositivePermission(directNodes, mount.steerByLookPermission),
         )
     }
 
@@ -298,6 +299,14 @@ class LuckPermsMountOwnership(private val luckPerms: LuckPerms) : MountOwnership
             mount.riderViewTuningPermission(enabled),
         )
 
+    override fun setSteerByLook(playerId: UUID, mount: MountDefinition, enabled: Boolean): CompletableFuture<Void> {
+        require(mount.vehicle != null) { "Steering is only available for vehicles" }
+        return luckPerms.userManager.modifyUser(playerId) { user ->
+            removePermission(user.data()::remove, user.nodes, mount.steerByLookPermission)
+            if (enabled) user.data().add(permission(mount.steerByLookPermission))
+        }
+    }
+
     override fun hasDirectPermission(playerId: UUID, permission: String): CompletableFuture<Boolean> {
         val loaded = luckPerms.userManager.getUser(playerId)
         if (loaded != null) return CompletableFuture.completedFuture(hasDirectPositivePermission(loaded.nodes, permission))
@@ -331,6 +340,7 @@ class LuckPermsMountOwnership(private val luckPerms: LuckPerms) : MountOwnership
 }
 
 internal fun isMountOwnedPermission(mount: MountDefinition, permission: String): Boolean {
+    if (mount.vehicle != null && permission == mount.steerByLookPermission) return true
     val fixed =
         (1..mount.maxLevel).map(mount::levelPermission) +
             listOf(mount.glowPermission, mount.glowDisabledPermission) +

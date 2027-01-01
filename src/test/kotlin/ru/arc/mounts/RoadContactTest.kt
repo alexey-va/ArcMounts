@@ -29,6 +29,298 @@ class RoadContactTest : StringSpec({
         straight.probes shouldBe 4
     }
 
+    "look steering follows the shortest arc only on forward throttle, and yields to the keys" {
+        for (type in RoadVehicle.entries) {
+            val track = ContactTrack(type, RoadDrive(179f, 1.2))
+            val gas = MountInputState(forward = true)
+            track.step(gas, 1.2, lookYaw = -179f)
+            track.drive.yaw shouldBe -179f
+            repeat(13) { track.step(gas, 1.2, lookYaw = -90f) }
+            track.drive.yaw shouldBe -90f
+            val x = track.at.x
+            repeat(5) { track.step(gas, 1.2, lookYaw = -90f) }
+            track.at.x shouldBe (x + 6.0 plusOrMinus .001)
+            track.step(gas.copy(left = true), 1.2, lookYaw = 0f)
+            (track.drive.yaw < -90f) shouldBe true
+            val manual = track.drive.yaw
+            repeat(12) { track.step(MountInputState(backward = true), 1.2, lookYaw = 60f) }
+            track.drive.yaw shouldBe manual
+            repeat(5) { track.step(MountInputState(), 1.2, lookYaw = 0f) }
+            track.drive.yaw shouldBe manual
+            repeat(8) { track.step(gas, 1.2) }
+            track.drive.yaw shouldBe manual
+        }
+    }
+
+    "a camera aimed into a long wall follows the wall and resumes its course beyond the corner" {
+        for (type in RoadVehicle.entries) for (side in listOf(1, -1)) {
+            val track = ContactTrack(type, RoadDrive(0f))
+            track.at.x = side * .5
+            track.at.z = .5
+            track.obstacle(-22.0, 22.0, z = 20.0)
+            var parallelTicks = 0
+            repeat(76) { tick ->
+                track.step(MountInputState(forward = true), if (type == RoadVehicle.DUCATI) 1.44 else 1.248, lookYaw = 0f)
+                withClue("$type $tick ${track.at.x},${track.at.z} ${track.drive}") {
+                    (track.drive.speed > 0) shouldBe true
+                    if (abs(track.at.x) < 22.0) (track.at.z < 20.0) shouldBe true
+                }
+                if (abs(track.drive.yaw) == 90f) parallelTicks++
+            }
+            (parallelTicks > 4) shouldBe true
+            withClue("$type $side at ${track.at.x},${track.at.z} after ${track.drive}") {
+                (track.at.z > 40.0) shouldBe true
+                track.drive.yaw shouldBe 0f
+            }
+        }
+    }
+
+    "looking out of the wall releases the automatic turn without waiting for the end" {
+        for (type in RoadVehicle.entries) {
+            val track = ContactTrack(type, RoadDrive(0f, .9))
+            track.frontWall()
+            val gas = MountInputState(forward = true)
+            repeat(13) { track.step(gas, .9, lookYaw = 0f) }
+            abs(track.drive.yaw) shouldBe 90f
+            val start = track.at.z
+            repeat(15) { track.step(gas, .9, lookYaw = 180f) }
+            (track.at.z < start - 4.0) shouldBe true
+            abs(track.drive.yaw) shouldBe 180f
+        }
+    }
+
+    "a deliberate look back along a wall turns the chassis out and takes the other direction" {
+        for (type in RoadVehicle.entries) for (side in listOf(-1, 1)) for (angle in listOf(85f, 90f, 115f)) {
+            val track = ContactTrack(type, RoadDrive(side * .5f, .9))
+            track.frontWall()
+            val gas = MountInputState(forward = true)
+            repeat(17) { track.step(gas, .9, lookYaw = 0f) }
+            val initial = track.drive.yaw
+            abs(initial) shouldBe 90f
+            val target = -initial / 90f * angle
+            val start = track.at.x
+            repeat(41) { track.step(gas, .9, lookYaw = target) }
+            withClue("$type $initial to $target, x=$start -> ${track.at.x}, ${track.drive}") {
+                ((track.at.x - start) * initial / 90.0 > 5.0) shouldBe true
+                (abs(track.drive.yaw - target) < 6.0f) shouldBe true
+            }
+        }
+    }
+
+    "looking across a turn at full throttle cannot pin the nose or alternate the steering lock" {
+        for (type in RoadVehicle.entries) for (shift in listOf(-.35, .35)) {
+            val bike = type == RoadVehicle.DUCATI
+            val limit = if (bike) 1.656 else 1.4352
+            val track = ContactTrack(type, RoadDrive(0f, limit))
+            val gas = MountInputState(forward = true)
+            track.at.x = shift + if (bike) 0.0 else .46
+            track.at.z = if (bike) 95.1297 else 93.5184
+            track.obstacle(-7.5, 7.5, z = 100.0)
+            repeat(4) { track.step(gas, limit, lookYaw = 0f) }
+            val side = if (track.drive.yaw > 0) 1 else -1
+            abs(track.drive.yaw) shouldBe if (bike) 48f else 36f
+            repeat(40) { tick ->
+                val before = track.drive.yaw
+                track.step(gas, limit, lookYaw = -115f * side)
+                withClue("$type $shift tick $tick, yaw $before to ${track.drive}") {
+                    ((track.drive.yaw - before) * side <= .001) shouldBe true
+                    (track.drive.speed > .015) shouldBe true
+                }
+            }
+            track.drive.yaw shouldBe -115f * side
+            (track.at.z < 92.0) shouldBe true
+        }
+    }
+
+    "reversing the camera from a tight parallel start never traps the outside corner of the Vesta" {
+        for (side in listOf(1, -1)) for (angle in listOf(80f, 60f)) {
+            val track = ContactTrack(RoadVehicle.VESTA, RoadDrive(side * 90f))
+            val gas = MountInputState(forward = true)
+            track.at.x = side * 5.5
+            track.at.z = 100.0 - (.94 - .46 * side) - .065
+            track.obstacle(-7.5, 7.5, z = 100.0)
+            repeat(4) { track.step(gas, 1.4352, lookYaw = side * 90f) }
+            val start = track.at.x
+            val target = -side * angle
+            var opposite = false
+            repeat(38) { tick ->
+                val old = track.drive.yaw
+                track.step(gas, 1.4352, lookYaw = target)
+                withClue("$side $angle tick $tick, old $old new ${track.drive} x=${track.at.x}") {
+                    (track.drive.speed > 0) shouldBe true
+                    if (track.drive.yaw * side < 0) opposite = true
+                    if (opposite) (track.drive.yaw * side < 0) shouldBe true
+                }
+            }
+            (side * (track.at.x - start) > 3.0) shouldBe true
+            track.drive.yaw shouldBe target
+        }
+    }
+
+    "a diagonal return to a long fence keeps a single smooth curve past the corner" {
+        for (side in listOf(1, -1)) {
+            val aim = -60f * side
+            val track = ContactTrack(RoadVehicle.DUCATI, RoadDrive(aim, .719))
+            track.at.x = -12.0938 * side
+            track.at.z = 96.1023
+            track.obstacle(-7.5, 7.5, z = 100.0)
+            var last = 0
+            var reversals = 0
+            val headings = mutableListOf<Float>()
+            repeat(28) {
+                val yaw = track.drive.yaw
+                track.step(MountInputState(forward = true), 1.656, lookYaw = aim)
+                val change = track.drive.yaw - yaw
+                headings += track.drive.yaw
+                if (abs(change) > .05) {
+                    if (change * last < 0) reversals++
+                    last = if (change > 0) 1 else -1
+                }
+            }
+            withClue(headings) {
+                (reversals <= 1) shouldBe true
+                (track.at.x * side > 14.0) shouldBe true
+                track.drive.yaw shouldBe aim
+            }
+        }
+    }
+
+    "switching to keys while turning away still lets the next wall change the course" {
+        for (type in RoadVehicle.entries) {
+            val track = ContactTrack(type, RoadDrive(0f, .9))
+            val gas = MountInputState(forward = true)
+            track.frontWall()
+            repeat(15) { track.step(gas, .9, lookYaw = 0f) }
+            abs(track.drive.yaw) shouldBe 90f
+            track.step(gas, .9, lookYaw = 180f)
+            val left = track.drive.yaw > 0
+            val barrier = track.at.x + if (left) -6.0 else 5.0
+            track.obstacle(barrier, barrier + 1.0, z = -60.0, depth = 70.0)
+            val before = track.at.z
+            repeat(27) { track.step(gas, .9) }
+            withClue("$type ${track.drive} at ${track.at.x},${track.at.z}") {
+                abs(track.drive.yaw) shouldBe 180f
+                (track.at.z < before - 10.0) shouldBe true
+            }
+        }
+    }
+
+    "looking back along a narrow bridge cannot carry the turning Ducati off either edge" {
+        for (side in listOf(-1, 1)) {
+            val track = ContactTrack(RoadVehicle.DUCATI, RoadDrive(-12f * side, 1.656))
+            val shape = RoadGeometry(RoadVehicle.DUCATI)
+            val gas = MountInputState(forward = true)
+            track.road(min = -4.0, max = 4.0)
+            track.obstacle(-90.0, 90.0, z = 6.3)
+            repeat(3) { track.step(gas, 1.656, lookYaw = -12f * side) }
+            track.drive.yaw shouldBe -48f * side
+            repeat(28) { tick ->
+                val old = track.drive.yaw
+                track.step(gas, 1.656, lookYaw = 180f)
+                for (yaw in listOf(old, track.drive.yaw)) for (wheel in shape.parts.filter { it.wheel }) {
+                    val x = track.at.x + shape.offset(wheel.x, 0f, wheel.z, yaw).x
+                    withClue("tick $tick, yaw $yaw, wheel $x") { (abs(x) + .32 < 4.0) shouldBe true }
+                }
+            }
+            abs(track.drive.yaw) shouldBe 180f
+            (track.at.z < -5.0) shouldBe true
+        }
+    }
+
+    "the look control does not force the bike back into a single post" {
+        val track = ContactTrack(RoadVehicle.DUCATI, RoadDrive(0f))
+        track.obstacle(-.5, .5, z = 19.0)
+        var lateral = 0.0
+        repeat(50) {
+            track.step(MountInputState(forward = true), 1.44, lookYaw = 0f)
+            lateral = maxOf(lateral, abs(track.at.x))
+        }
+        (lateral in .95..1.95) shouldBe true
+        (track.at.z > 40.0) shouldBe true
+        track.drive.yaw shouldBe 0f
+    }
+
+    "at the very edge of the spawn curb the rider can look across the road and pull away from rest" {
+        for (side in listOf(1, -1)) for (end in listOf(-2.0, -70.0)) {
+            val track = ContactTrack(RoadVehicle.DUCATI, RoadDrive(-180f))
+            track.at.x = .47136688232422 * side
+            track.at.z = .267495009582074
+            val left = if (side > 0) -1.0 else 0.0
+            track.block(left, left + 1.0, end, 7.0, 0.0, 1.1875)
+            val aim = -90f * side
+            repeat(15) { n ->
+                track.step(MountInputState(forward = true), 1.44, lookYaw = aim)
+                withClue("$side $end step $n at ${track.at.x},${track.at.z} after ${track.drive}") {
+                    (track.drive.speed > 0) shouldBe true
+                    (track.at.x * side >= .47136) shouldBe true
+                }
+            }
+            track.drive.yaw shouldBe aim
+            (track.at.x * side > 5.0) shouldBe true
+        }
+    }
+
+    "a wheel caught under the trapdoor on the stair curb can roll back onto the road" {
+        for (yaw in listOf(90f, -90f, 15f, -15f, 161.84238f, -135f, 135f)) {
+            for (reverse in listOf(false, true)) {
+                val track = ContactTrack(RoadVehicle.DUCATI, RoadDrive(yaw))
+                track.at.x = .47136688232422
+                track.at.z = .267495009582074
+                track.block(-1.0, 0.0, -2.0, 7.0, 0.0, 1.0)
+                track.block(-1.0, 0.0, -2.0, 7.0, 1.0, 1.1875)
+                val input = MountInputState(forward = !reverse, backward = reverse)
+                var moved = false
+                repeat(24) {
+                    track.step(input, 1.44, wedged = true)
+                    withClue("angle $yaw reverse $reverse tick $it at ${track.at.x},${track.at.z}") {
+                        (track.at.x >= .47136 || track.at.z !in -2.5..7.5) shouldBe true
+                    }
+                    if (track.at.x >= 1.2 || abs(track.at.z - .267495) > .75) moved = true
+                }
+                withClue("angle $yaw reverse $reverse") { moved shouldBe true }
+            }
+        }
+    }
+
+    "a curb exit cannot sweep the rider through a narrow overhead trapdoor" {
+        val track = ContactTrack(RoadVehicle.DUCATI, RoadDrive(90f))
+        track.at.x = .47136688232422
+        track.block(-1.0, 0.0, -10.0, 10.0, 0.0, 1.1875)
+        track.block(1.0, 1.1875, -10.0, 10.0, 2.0, 3.0)
+        repeat(12) {
+            track.step(MountInputState(forward = it > 0), wedged = true, landed = it == 0)
+            track.at.x shouldBe .47136688232422
+        }
+    }
+
+    "a short coast off a high curb settles both wheels before the next key press" {
+        for (yaw in listOf(90f, -90f)) {
+            val track = ContactTrack(RoadVehicle.DUCATI, RoadDrive(yaw))
+            track.at.x = .47136688232422
+            track.at.z = .267495009582074
+            track.block(-1.0, 0.0, -2.0, 7.0, 0.0, 1.1875)
+            repeat(10) { track.step(MountInputState(), wedged = true, landed = it == 0) }
+            (track.at.x in 1.35..1.55) shouldBe true
+            val stopped = track.at.clone()
+            repeat(6) { track.step(MountInputState()) }
+            track.at.x shouldBe stopped.x
+            track.at.z shouldBe stopped.z
+        }
+    }
+
+    "a wedged wheel cannot pull a vehicle through a second wall or off a narrow ledge" {
+        for (drop in listOf(false, true)) {
+            val track = ContactTrack(RoadVehicle.DUCATI, RoadDrive(90f))
+            track.at.x = .47136688232422
+            track.block(-1.0, 0.0, -10.0, 10.0, 0.0, 1.1875)
+            if (drop) track.road(0.0, .98) else track.block(1.0, 1.40, -10.0, 10.0, 0.0, 3.0)
+            repeat(18) {
+                track.step(MountInputState(forward = true), 1.44, wedged = true)
+                (track.at.x in .47136..0.55) shouldBe true
+            }
+        }
+    }
+
     "Ducati stays out of the low canopy on a native step and still climbs with clearance" {
         for (height in listOf(3.0, 4.0)) {
             val track = ContactTrack(RoadVehicle.DUCATI, RoadDrive(0f, .9))
@@ -582,10 +874,11 @@ private class ContactTrack(type: RoadVehicle, var drive: RoadDrive) {
 
     private fun trackBorder() = Proxy.newProxyInstance(
         WorldBorder::class.java.classLoader, arrayOf(WorldBorder::class.java),
-    ) { _, method, _ ->
+    ) { _, method, args ->
         when (method.name) {
             "getCenter" -> Location(null, 0.0, 0.0, 0.0)
             "getSize" -> radius * 2
+            "isInside" -> (args.first() as Location).let { abs(it.x) <= radius && abs(it.z) <= radius }
             else -> error("Unexpected border query $method")
         }
     } as WorldBorder
@@ -644,11 +937,15 @@ private class ContactTrack(type: RoadVehicle, var drive: RoadDrive) {
     fun motion(desired: RoadDrive) =
         geometry.constrainRoadMotion(at, drive, desired, MountInputState(forward = desired.speed > 0, backward = desired.speed < 0))
 
-    fun step(input: MountInputState, limit: Double = .8) {
-        val desired = drive.advance(input, limit, timing, 1.0)
-        val motion = geometry.constrainRoadMotion(at, drive, desired, input)
-        (motion.velocity.length <= abs(desired.speed) + 1e-9) shouldBe true
-        if (desired.steering == 0f) {
+    fun step(
+        input: MountInputState, limit: Double = .8, wedged: Boolean = false, landed: Boolean = false, lookYaw: Float? = null,
+    ) {
+        val clipped = wedged && !geometry.fits(at, drive.yaw)
+        val desired = drive.advance(input, limit, timing, 1.0, lookYaw)
+        val motion = geometry.constrainRoadMotion(at, drive, desired, input, landed)
+        val budget = if (wedged && input.forwardAxis == 0.0) .2 else abs(desired.speed)
+        (motion.velocity.length <= budget + 1e-9) shouldBe true
+        if (desired.steering == 0f && !clipped) {
             // Paper sets the new rotation immediately and integrates velocity later.
             withClue("at ${at.x}, ${at.z} turning from ${drive.yaw} to ${motion.drive.yaw}") {
                 geometry.fits(at, motion.drive.yaw) shouldBe true
@@ -658,6 +955,6 @@ private class ContactTrack(type: RoadVehicle, var drive: RoadDrive) {
         }
         at.add(motion.velocity.x, 0.0, motion.velocity.z)
         drive = motion.drive
-        geometry.fits(at, drive.yaw) shouldBe true
+        if (!clipped) geometry.fits(at, drive.yaw) shouldBe true
     }
 }

@@ -132,6 +132,7 @@ gui:
       next-footer: "<lmb><#e6fff3> — далее"
       page: "<#b8b8b8>Страница <#e6fff3><page>/<pages>"
       mount-upgrades-level-footer: "<lmb><#e6fff3> — открыть карточку"
+      trial-steering-footer: "<rmb><#e6fff3> — настроить управление"
       configure-footer: "<rmb><#e6fff3> — настроить"
       trade-footer: "<lmb><#e6fff3> — передать"
       view-levels-footer: "<lmb><#e6fff3> — посмотреть уровни"
@@ -168,6 +169,7 @@ gui:
       abilities-summary-footer: "<#8c8c8c>Открой карточку, чтобы выбрать способность."
       abilities-summary-empty:
         - "<#8c8c8c>У этого маунта нет покупных способностей."
+      trial-ride: "<#92bed8>Пробная поездка"
       mount-locked-state: "<#c42323>✘ Не получен"
       locked-acquisition: "<#8c8c8c>Получение: <#e6fff3><acquisition>"
       description-line: "<#e6fff3><mount-description>"
@@ -345,6 +347,18 @@ gui:
       size-name: "<#92bed8>Размер: <size>"
       size-selected-name: "<#2bba43>Размер: <size>"
       size-locked-name: "<#c42323>Размер: <size>"
+      steering-keys-name: "<#92bed8>Управление клавишами"
+      steering-keys-lore:
+        - "<white>A/D<#b8b8b8> — поворот влево и вправо."
+        - "<#b8b8b8>Камерой можно осматриваться."
+        - ""
+        - "<lmb><#e6fff3> — рулить по взгляду"
+      steering-look-name: "<#2bba43>Управление по взгляду"
+      steering-look-lore:
+        - "<white>W<#b8b8b8> — вперёд по взгляду."
+        - "<white>A/D<#b8b8b8> — ручной поворот."
+        - ""
+        - "<lmb><#e6fff3> — рулить клавишами"
       rider-view-auto-name: "<#2bba43>Корпус: скрывается"
       rider-view-visible-name: "<#92bed8>Корпус: всегда виден"
       rider-view-lore:
@@ -415,6 +429,9 @@ gui:
   back-command: m
 
 messages:
+  road-look-controls: "<white>W <gray>по взгляду · <white>S <gray>назад · <ctrl> <gray>ускорение · 2×<shift> <gray>выход"
+  jet-look-controls: "<white>W <gray>по взгляду · <space> <gray>взлёт · <ctrl> <gray>форсаж · 2×<shift> <gray>выход"
+  submarine-look-controls: "<white>W <gray>по взгляду · <space> <gray>всплыть · <ctrl> <gray>форсаж · 2×<shift> <gray>выход"
   road-controls: "<white>W <gray>газ · <white>S <gray>назад · <white>A/D <gray>руль · <ctrl> <gray>ускорение · 2×<shift> <gray>выход"
   jet-controls: "<white>WASD <gray>· <space> <gray>взлёт · <ctrl> <gray>форсаж · 2×<shift> <gray>выход"
   submarine-controls: "<white>WASD <gray>· <space> <gray>всплыть · <ctrl> <gray>форсаж · 2×<shift> <gray>выход"

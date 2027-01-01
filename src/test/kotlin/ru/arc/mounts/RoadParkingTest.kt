@@ -48,6 +48,16 @@ class RoadParkingTest : StringSpec({
         bike.boardingSpot(at) shouldBe null
     }
 
+    "the side of a curb cannot support a parked Ducati when the floor disappears" {
+        val bike = RoadGeometry(RoadVehicle.DUCATI)
+        val world = mockk<World>()
+        every { world.isChunkLoaded(any<Int>(), any<Int>()) } returns true
+        val ledge = BoundingBox(-1.0, 63.0, -3.0, 0.0, 65.1875, 5.0)
+        every { world.hasCollisionsIn(any()) } answers { ledge.overlaps(firstArg()) }
+        val seat = Location(world, .47136688232422, 64.0, .267495, 180f, 0f)
+        bike.boardingSpot(seat) shouldBe null
+    }
+
     "a side click reaches the Ducati frame, tank, bars and front fairing while the tail still opens cargo" {
         val bike = RoadGeometry(RoadVehicle.DUCATI)
         for (yaw in 0 until 360 step 15) {

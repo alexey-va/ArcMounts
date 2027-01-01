@@ -85,6 +85,28 @@ class MountSummonServiceTest : TestBase() {
     }
 
     @Test
+    fun `normal summons require ownership while steering updates only touch the chosen active vehicle`() {
+        val bike = checkNotNull(bundledMountCatalog()["ducati"])
+        val player = server.addPlayer("Driver")
+        val ownership = mockk<MountOwnership> {
+            every { profile(any(), bike) } returnsMany listOf(
+                MountProfile(0, false, false, steerByLook = true),
+                MountProfile(1, false, false, steerByLook = true),
+            )
+        }
+        val sessions = mockk<MountSessionController> {
+            every { spawn(player, bike, match { it.steerByLook }, any()) } returns MountSpawnResult.SUCCESS
+            every { reconcileSteering(player.uniqueId, bike.id, false) } returns MountSessionUpdateResult.APPLIED
+        }
+        val summons = service(bike, ownership, sessions)
+        summons.summon(player, bike) shouldBe MountSummonOutcome.FAVORITE_UNAVAILABLE
+        summons.summon(player, bike) shouldBe MountSummonOutcome.SUCCESS
+        summons.applySteering(player, bike, false) shouldBe MountSessionUpdateResult.APPLIED
+        verify(exactly = 1) { sessions.spawn(player, bike, any(), any()) }
+        verify(exactly = 0) { sessions.reconcileSettings(any(), any(), any()) }
+    }
+
+    @Test
     fun `favorite selection only persists an unlocked mount`() {
         val mount = testMount()
         val ownership = mockk<MountOwnership> {

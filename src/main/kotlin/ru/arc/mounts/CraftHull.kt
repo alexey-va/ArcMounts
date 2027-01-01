@@ -21,10 +21,11 @@ internal data class CraftMotion(val drive: CraftDrive, val velocity: MotionVecto
 internal class CraftHull(val craft: Craft) {
     private val jet = craft == Craft.JET
     private val sections = if (jet) JET else SUBMARINE
-    private var wallCourse: MotionVector? = null
+    private var wallCourse: WallCourse? = null
     private var bypass: Bypass? = null
 
     private data class Bypass(val start: Location, val axis: MotionVector, val side: MotionVector, val shift: Double)
+    private data class WallCourse(val side: MotionVector, val normal: MotionVector)
 
     private data class Section(
         val z: Double, val half: Double, val bottom: Double, val top: Double, val side: Double = 0.0,
@@ -50,6 +51,14 @@ internal class CraftHull(val craft: Craft) {
                 start.union(at.x + (hypot(z, side) + half).withSign(x0), start.minY, at.z)
             }
             return start.union(end)
+        }
+
+        /** The outer corner of a turn's bounding box need not lie on the arc of a wing. */
+        fun canTurn(at: Location, from: MotionVector, to: MotionVector, space: VehicleClearance, splits: Int = 6): Boolean {
+            if (space.clear(sweep(at, from, to))) return true
+            if (splits == 0 || !space.clear(box(at, to))) return false
+            val middle = (from + to).normalizedHorizontal()
+            return canTurn(at, from, middle, space, splits - 1) && canTurn(at, middle, to, space, splits - 1)
         }
     }
 
@@ -139,12 +148,12 @@ internal class CraftHull(val craft: Craft) {
         val turning = desired.yaw != current.yaw
         // Smooth a glancing strike into a slide. A turn that would sweep a tail into a
         // wall is dropped independently, so backing out is still possible.
-        val turn = turning && sections.all {
-            space.clear(it.sweep(at, previousAxis, axis))
-        }
+        val turn = turning && sections.all { it.canTurn(at, previousAxis, axis, space) }
         val next = if (turn || !turning) desired else desired.copy(yaw = current.yaw, rudder = 0f)
         val direction = if (turn) axis else previousAxis
-        val requested = next.velocity(limit)
+        // When looking away from a wall the wing may need room before it can swing.
+        // Try the intended step with the existing hull orientation in that case.
+        val requested = if (automatic && desired.lookTarget != null) desired.velocity(limit) else next.velocity(limit)
         val wanted = requested.copy(y = min(requested.y, (ceiling - at.y).coerceAtLeast(0.0)))
         if (wanted == MotionVector.ZERO) return CraftMotion(next.copy(rise = 0.0), wanted)
 
@@ -185,11 +194,19 @@ internal class CraftHull(val craft: Craft) {
         val blocked = safe.horizontalLength + 1e-6 < wanted.horizontalLength
         if (automatic && wanted.horizontalLength > 1e-6) {
             val glancing = blocked && safe.horizontalLength >= .7 * wanted.horizontalLength
-            val route = bend ?: if (obstacle && look != null && !glancing) findBypass(at, direction, look, space) else null
+            val gaze = desired.lookTarget?.takeIf { blocked || course != null || bend != null }
+                ?.let { CraftDrive(it).forward }
+            val route = when {
+                bend != null -> bend.takeIf { gaze == null || it.axis.x * gaze.x + it.axis.z * gaze.z > .98 }
+                obstacle && look != null && !glancing -> findBypass(at, direction, look, space)
+                else -> null
+            }
             if (route != null) {
                 followBypass(at, current, route, wanted.horizontalLength, safe.y, ::obstructed)?.let { return it }
             }
-            if (blocked || course != null) followWall(current, course, wanted, safe, ::obstructed)?.let { return it }
+            if (blocked || course != null) {
+                followWall(current, course, gaze, wanted, safe, ::obstructed)?.let { return it }
+            }
         }
         // Preserve the climb budget, but a wall must dissipate the blocked component.
         // Otherwise even a slow scrape launches the pilot forward at the far corner.
@@ -248,12 +265,36 @@ internal class CraftHull(val craft: Craft) {
     }
 
     private fun followWall(
-        current: CraftDrive, course: MotionVector?, wanted: MotionVector, safe: MotionVector,
+        current: CraftDrive, course: WallCourse?, gaze: MotionVector?, wanted: MotionVector, safe: MotionVector,
         obstructed: (MotionVector, MotionVector) -> Boolean,
     ): CraftMotion? {
         val alongX = if (safe.horizontalLength > 1e-6) abs(safe.x) > abs(safe.z) else abs(wanted.z) >= abs(wanted.x)
-        val along = course ?: if (alongX) MotionVector(1.0.withSign(wanted.x), 0.0, 0.0)
+        val along = course?.side ?: if (alongX) MotionVector(1.0.withSign(wanted.x), 0.0, 0.0)
             else MotionVector(0.0, 0.0, 1.0.withSign(wanted.z))
+        val normal = course?.normal ?: if (along.x != 0.0) MotionVector(0.0, 0.0, 1.0.withSign(wanted.z))
+            else MotionVector(1.0.withSign(wanted.x), 0.0, 0.0)
+        if (gaze != null) {
+            if (course != null && gaze.x * along.x + gaze.z * along.z < -.5) {
+                // While reversing along the wall the nose sweeps through it. Keep the
+                // tangential motion but spend a little thrust on clearance for the tail.
+                val yaw = MountMotion.facingYaw(gaze, current.yaw, QUARTER_TURN, 1.0)
+                val facing = CraftDrive(yaw).forward
+                val inward = (facing.x * normal.x + facing.z * normal.z) * wanted.horizontalLength
+                if (yaw == current.yaw || inward <= 0.0) return null
+                val drift = (facing * wanted.horizontalLength + normal * (-inward - min(.22, inward))).copy(y = safe.y)
+                val heading = when {
+                    !obstructed(drift, facing) -> yaw
+                    !obstructed(drift, current.forward) -> current.yaw
+                    else -> return null
+                }
+                if (heading != yaw || facing.x * along.x + facing.z * along.z > -.95) wallCourse = course
+                return CraftMotion(CraftDrive(heading, drift.horizontalLength, drift.y), drift)
+            }
+            // Hold the tangent only while the camera still points into this wall.
+            if (gaze.x * normal.x + gaze.z * normal.z <= .01) return null
+            if (course != null && safe.horizontalLength + 1e-6 >= wanted.horizontalLength &&
+                !obstructed(normal * (wanted.horizontalLength + 1.8), current.forward)) return null
+        }
         // Lose the normal component once. Start a head-on turn with the lateral share of a 9° step.
         val headOn = course == null && safe.horizontalLength < wanted.horizontalLength * .16
         val distance = when {
@@ -273,15 +314,15 @@ internal class CraftHull(val craft: Craft) {
                 travel = approach
             } else if (obstructed(travel, facing)) {
                 // Make room for a trailing wing before turning. Never pivot through the wall.
-                val away = if (side.x != 0.0) MotionVector(0.0, 0.0, -1.0.withSign(wanted.z))
-                    else MotionVector(-1.0.withSign(wanted.x), 0.0, 0.0)
                 val shift = min(.4, distance * .5)
-                travel = (side * sqrt(distance * distance - shift * shift) + away * shift).copy(y = safe.y)
+                travel = (side * sqrt(distance * distance - shift * shift) + normal * -shift).copy(y = safe.y)
                 if (obstructed(travel, current.forward)) return null
                 heading = current.yaw
             }
             // Finish aligning even when the retracting nose briefly frees the forward path.
-            if (heading != MountMotion.facingYaw(side, heading, QUARTER_TURN, 1.0)) wallCourse = side
+            if (gaze != null || heading != MountMotion.facingYaw(side, heading, QUARTER_TURN, 1.0)) {
+                wallCourse = course ?: WallCourse(side, normal)
+            }
             return CraftMotion(CraftDrive(heading, travel.horizontalLength, travel.y), travel)
         }
         return follow(along) ?: if (headOn) follow(along * -1.0) else null

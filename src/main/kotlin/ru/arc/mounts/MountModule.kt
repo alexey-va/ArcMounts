@@ -263,7 +263,7 @@ internal class MountModule(
                 refreshRoad = { player, mount, previous ->
                     when {
                         !canDrive(player, mount) -> null
-                        player.hasPermission("arc.mounts.admin") -> previous
+                        player.hasPermission(MOUNT_ADMIN_PERMISSION) -> previous.withVehicleSteering(player, mount, loadedOwnership)
                         else -> {
                             val subject = MountPermissionSubject(player.uniqueId, player.name, player::hasPermission)
                             runtimeSettings(loadedConfig, mount, loadedOwnership.profile(subject, mount))

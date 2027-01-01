@@ -17,6 +17,159 @@ import java.time.Duration
 import kotlin.math.abs
 
 class CraftTest : StringSpec({
+    "looking back across a wall turn clears either end without hooking a wing" {
+        MockBukkitTestRuntime.open().use {
+            for (craft in Craft.entries) for (mirror in listOf(1, -1)) {
+                val jet = craft == Craft.JET
+                val limit = if (jet) 3.22575 else 1.39725
+                val track = CraftTrack(craft)
+                every { track.border.size } returns 1000.0
+                track.at.x = (if (jet) -87.5 else 88.5) * mirror
+                track.at.y = if (jet) -43.10891232664946 else -54.0
+                track.at.z = if (jet) 94.814665680746 else 97.57912440203262
+                track.water = { _, _, _ -> !jet }
+                track.solid = BoundingBox(track.at.x - 7.5, -60.0, 100.0, track.at.x + 7.5, -24.0, 101.0)
+                val initial = if (mirror == 1) 0f else -.01f
+                var drive = CraftDrive(initial, if (jet) 3.187458153229423 else 1.3971564300891852)
+                repeat(4) { drive = track.steer(drive, initial, limit).drive }
+                (drive.yaw * mirror in 35.9f..36.1f) shouldBe true
+                val target = -115f * mirror
+                repeat(36) {
+                    drive = track.steer(drive, target, limit).drive
+                    (drive.speed > .01) shouldBe true
+                    track.hull.fits(track.at, drive.yaw) shouldBe true
+                }
+                drive.yaw shouldBe target
+                (track.at.z < 96 && drive.speed > limit * .6) shouldBe true
+            }
+        }
+    }
+
+    "the jet can turn free from the recorded wingtip position beside a square corner" {
+        MockBukkitTestRuntime.open().use {
+            val track = CraftTrack(Craft.JET)
+            every { track.border.size } returns 1000.0
+            track.at.x = -95.05856247584873
+            track.at.y = -43.10891232664946
+            track.at.z = 101.80250645471423
+            // Both poses fit in both scenes. Moving the corner by .02 blocks
+            // catches the wing strictly between them and must veto the turn.
+            val before = CraftDrive(-56.25f)
+            val after = CraftDrive(-61.875f)
+            track.solid = BoundingBox(-95.0, -60.0, 99.98, -80.0, -24.0, 101.0)
+            track.hull.fits(track.at, before.yaw) shouldBe true
+            track.hull.fits(track.at, after.yaw) shouldBe true
+            track.hull.move(track.at, before, after, 3.22575, 352.0).drive.yaw shouldBe before.yaw
+            track.solid = BoundingBox(-95.0, -60.0, 100.0, -80.0, -24.0, 101.0)
+            track.hull.move(track.at, before, after, 3.22575, 352.0).drive.yaw shouldBe after.yaw
+            val start = track.at.clone()
+            var drive = before
+            repeat(12) {
+                drive = track.steer(drive, -115f, 3.22575).drive
+                track.hull.fits(track.at, drive.yaw) shouldBe true
+            }
+            (track.at.distance(start) > 1.0) shouldBe true
+        }
+    }
+
+    "a nearly parallel opposite gaze reverses a wall course on either side" {
+        MockBukkitTestRuntime.open().use {
+            for (craft in Craft.entries) for (mirror in listOf(1, -1)) {
+                val track = CraftTrack(craft)
+                val limit = if (craft == Craft.JET) 3.22575 else 1.39725
+                track.water = { _, _, _ -> craft == Craft.SUBMARINE }
+                track.solid = BoundingBox(-95.0, 62.0, 2.85, 95.0, 69.0, 3.0)
+                val initial = if (mirror == 1) 0f else -.01f
+                var drive = CraftDrive(initial, limit)
+                repeat(12) { drive = track.steer(drive, initial, limit).drive }
+                drive.yaw shouldBe 90f * mirror
+                repeat(25) { tick ->
+                    val motion = track.steer(drive, -85f * mirror, limit)
+                    if (tick >= 15) (motion.velocity.x * mirror > .1) shouldBe true
+                    drive = motion.drive
+                    track.hull.fits(track.at, drive.yaw) shouldBe true
+                }
+                (drive.forward.x * mirror > .9 && drive.speed > .1) shouldBe true
+            }
+        }
+    }
+
+    "look steering takes the short arc under thrust and never carries over into braking or manual input" {
+        val thrust = MountInputState(forward = true)
+        for (craft in Craft.entries) {
+            val drive = CraftDrive(179f, .8)
+            val free = drive.step(craft, thrust)
+            free.yaw shouldBe 179f
+            val north = drive.step(craft, thrust, lookYaw = -179f)
+            north.yaw shouldBe -179f
+            north.rudder shouldBe 0f
+            north.speed shouldBe free.speed
+            (CraftGeometry(craft).bankTarget(drive, north, .8) > 0) shouldBe true
+            north.step(craft, thrust, lookYaw = 179f).yaw shouldBe 179f
+            val aiming = CraftDrive(0f, .8).step(craft, thrust, lookYaw = 70f)
+            (aiming.yaw in 1f..6f) shouldBe true
+            val manual = aiming.step(craft, thrust.copy(left = true), lookYaw = 70f)
+            (manual.yaw < aiming.yaw) shouldBe true
+            manual.step(craft, MountInputState(backward = true), lookYaw = 70f).yaw shouldBe manual.yaw
+            (aiming.step(craft, thrust.copy(right = true), lookYaw = -70f).yaw > aiming.yaw) shouldBe true
+            for (input in listOf(MountInputState(), MountInputState(backward = true), thrust.copy(backward = true))) {
+                aiming.step(craft, input, lookYaw = 130f) shouldBe aiming.step(craft, input)
+            }
+            aiming.step(craft, thrust, lookYaw = Float.NaN) shouldBe aiming.step(craft, thrust)
+        }
+    }
+
+    "a camera aimed into a wall cannot pull the craft back off the tangent and looking away releases it" {
+        MockBukkitTestRuntime.open().use {
+            for (moveCamera in listOf(false, true)) for (craft in Craft.entries) {
+                val track = CraftTrack(craft)
+                val limit = if (craft == Craft.JET) 3.22575 else 1.39725
+                track.water = { _, _, _ -> craft == Craft.SUBMARINE }
+                track.solid = BoundingBox(-95.0, 62.0, 2.85, 95.0, 69.0, 3.0)
+                var drive = CraftDrive(0f, limit)
+                repeat(22) { tick ->
+                    val motion = track.steer(drive, 0f, limit)
+                    if (tick >= 10) {
+                        abs(motion.drive.yaw) shouldBe 90f
+                        motion.velocity.z shouldBe (0.0 plusOrMinus .00001)
+                    }
+                    (motion.velocity.horizontalLength > .01) shouldBe true
+                    drive = motion.drive
+                }
+                if (!moveCamera) track.solid = null
+                val motion = track.steer(drive, if (moveCamera) 180f else 0f, limit)
+                (if (moveCamera) motion.velocity.z < 0 else motion.velocity.z > 0) shouldBe true
+                track.hull.fits(track.at, motion.drive.yaw) shouldBe true
+            }
+        }
+    }
+
+    "a steady camera keeps the short bypass and a new heading can cancel it immediately" {
+        MockBukkitTestRuntime.open().use {
+            for (craft in Craft.entries) {
+                val track = CraftTrack(craft)
+                val limit = if (craft == Craft.JET) 3.22575 else 1.39725
+                track.water = { _, _, _ -> craft == Craft.SUBMARINE }
+                track.solid = BoundingBox(-.5, 62.0, 20.0, .5, 69.0, 21.0)
+                var drive = CraftDrive(0f, limit)
+                repeat(22) {
+                    val motion = track.steer(drive, 0f, limit)
+                    (motion.velocity.z > .75 * limit) shouldBe true
+                    drive = motion.drive
+                    track.hull.fits(track.at, drive.yaw) shouldBe true
+                }
+                drive.yaw shouldBe 0f
+                (abs(track.at.x) in 1.4..6.0 && track.at.z > 25) shouldBe true
+                track.at.x = 0.0
+                track.at.z = 20.0 - limit * 5
+                val entered = track.steer(drive, 0f, limit).drive
+                (abs(entered.yaw) > 1f) shouldBe true
+                val redirected = track.steer(entered, if (entered.yaw > 0) -60f else 60f, limit)
+                (abs(redirected.drive.yaw) < abs(entered.yaw)) shouldBe true
+            }
+        }
+    }
+
     "a turn across north banks the visible jet without holding the rudder" {
         val jet = CraftGeometry(Craft.JET)
         val before = CraftDrive(177f, 3.2)
@@ -476,9 +629,11 @@ class CraftTest : StringSpec({
     }
 })
 
-private fun CraftDrive.step(craft: Craft, input: MountInputState, pitch: Float = 0f, grounded: Boolean = false) =
-    advance(craft, input, pitch, grounded, 1.0,
-        MountMotionTiming(Duration.ofMillis(1200), Duration.ofMillis(720), Duration.ofMillis(800)), 1.0, .65, .75)
+private fun CraftDrive.step(
+    craft: Craft, input: MountInputState, pitch: Float = 0f, grounded: Boolean = false,
+    lookYaw: Float? = null,
+) = advance(craft, input, pitch, grounded, 1.0,
+    MountMotionTiming(Duration.ofMillis(1200), Duration.ofMillis(720), Duration.ofMillis(800)), 1.0, .65, .75, lookYaw)
 
 private class CraftTrack(craft: Craft) {
     val world = mockk<World>()
@@ -512,4 +667,15 @@ private class CraftTrack(craft: Craft) {
     }
 
     fun move(next: CraftDrive) = hull.move(at, CraftDrive(0f), next, 1.0, 352.0)
+
+    fun steer(current: CraftDrive, lookYaw: Float, limit: Double): CraftMotion {
+        val timing = if (hull.craft == Craft.JET) {
+            MountMotionTiming(Duration.ofMillis(1250), Duration.ofMillis(950), Duration.ofMillis(800))
+        } else MountMotionTiming(Duration.ofMillis(1200), Duration.ofMillis(720), Duration.ofMillis(1150))
+        val next = current.advance(hull.craft, MountInputState(forward = true), 0f, false, limit, timing,
+            1.0, .65, .75, lookYaw)
+        val motion = hull.move(at, current, next, limit, 352.0, assist = true)
+        at.add(motion.velocity.x, motion.velocity.y, motion.velocity.z)
+        return motion
+    }
 }

@@ -320,6 +320,43 @@ class MountPurchaseCoordinatorTest : StringSpec({
         fixture.wallet.withdrawals shouldBe 0
     }
 
+    "steering is personal to each vehicle and a trial can save it only with both command permissions" {
+        val catalog = bundledMountCatalog()
+        val bike = checkNotNull(catalog["ducati"])
+        val fixture = PurchaseFixture(bike)
+        val owner = fixture.subject().copy(hasPermission = { it == "arc.mounts.use" })
+        val admin = owner.copy(hasPermission = { it == "arc.mounts.use" || it == "arc.mounts.admin" })
+        fun save(subject: MountPermissionSubject, mount: MountDefinition, enabled: Boolean): MountPurchaseResult? {
+            var result: MountPurchaseResult? = null
+            fixture.coordinator.setSteerByLook(subject, mount, enabled) { result = it }
+            return result
+        }
+
+        for (only in listOf("arc.mounts.use", "arc.mounts.admin")) {
+            save(owner.copy(hasPermission = { it == only }), bike, true) shouldBe MountPurchaseResult.NotUnlocked
+        }
+        save(admin, testMount(), true) shouldBe MountPurchaseResult.NotUnlocked
+        save(admin, bike, true) shouldBe MountPurchaseResult.Success
+        save(admin, bike, true) shouldBe MountPurchaseResult.AlreadyOwned
+        fixture.ownership.profile(admin, bike) shouldBe MountProfile(0, false, false, steerByLook = true)
+        save(owner, bike, false) shouldBe MountPurchaseResult.NotUnlocked
+        fixture.ownership.level = 1
+        save(owner.copy(hasPermission = { false }), bike, false) shouldBe MountPurchaseResult.NotUnlocked
+        for (vehicle in MountVehicle.entries) {
+            val mount = checkNotNull(catalog[vehicle.id])
+            if (mount != bike) save(owner, mount, true) shouldBe MountPurchaseResult.Success
+            fixture.ownership.profile(owner, mount).steerByLook shouldBe true
+        }
+        fixture.ownership.failWrites = true
+        save(owner, bike, false) shouldBe MountPurchaseResult.PersistenceFailed
+        fixture.ownership.profile(owner, bike).steerByLook shouldBe true
+        fixture.ownership.failWrites = false
+        save(owner, bike, false) shouldBe MountPurchaseResult.Success
+        fixture.ownership.profile(owner, bike).steerByLook shouldBe false
+        fixture.ownership.profile(owner, checkNotNull(catalog["vesta"])).steerByLook shouldBe true
+        fixture.wallet.withdrawals shouldBe 0
+    }
+
     "unavailable balance cancels the prepared record without blocking future purchases" {
         val fixture = PurchaseFixture().also { it.wallet.balanceAvailable = false }
         var result: MountPurchaseResult? = null
@@ -648,6 +685,7 @@ private class MutableOwnership : MountOwnership {
             selectedStepHeightHundredths = selectedStepHeightHundredths,
             selectedSizeId = selectedSizeId,
             riderViewAutoHide = riderViewAutoHide,
+            steerByLook = mount.steerByLookPermission in directPermissions,
         )
 
     override fun grantLevel(playerId: UUID, mount: MountDefinition, level: Int): CompletableFuture<Void> =
@@ -756,6 +794,12 @@ private class MutableOwnership : MountOwnership {
             riderViewAutoHide = enabled
             directPermissions.removeIf { it.startsWith(mount.riderViewTuningPermissionPrefix) }
             directPermissions += mount.riderViewTuningPermission(enabled)
+        }
+
+    override fun setSteerByLook(playerId: UUID, mount: MountDefinition, enabled: Boolean): CompletableFuture<Void> =
+        write {
+            if (enabled) directPermissions += mount.steerByLookPermission
+            else directPermissions -= mount.steerByLookPermission
         }
 
     override fun hasDirectPermission(playerId: UUID, permission: String): CompletableFuture<Boolean> =

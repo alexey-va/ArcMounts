@@ -554,7 +554,7 @@ class MountGuiControllerTest : TestBase() {
     }
 
     @Test
-    fun `vehicle cards leave the rider view cell transparent and inert while a normal pig keeps its toggle`() {
+    fun `vehicle cards adjust steering while a normal pig keeps its rider view toggle`() {
         val config = MountModuleConfig.load(dataPath)
         val catalog = config.catalog()
         val ownership = mockk<MountOwnership> {
@@ -571,6 +571,7 @@ class MountGuiControllerTest : TestBase() {
             sessions = mockk(relaxed = true),
         )
         val player = server.addPlayer("RoadRider")
+        player.addAttachment(plugin, "arc.mounts.use", true)
         controller.start()
         try {
             for (vehicle in MountVehicle.entries) {
@@ -579,12 +580,14 @@ class MountGuiControllerTest : TestBase() {
                 val road = vehicle is RoadVehicle
                 inventory.size shouldBe if (road) 36 else 27
                 val toggle = inventory.size - 3
-                inventory.getItem(toggle) shouldBe null
+                val button = checkNotNull(inventory.getItem(toggle))
+                plainName(button) shouldBe "Управление клавишами"
+                checkNotNull(button.itemMeta.lore()).flatMap(::controlKeys) shouldBe listOf("arc.ui.control.lmb")
                 val occupied = listOf(1, 2, 4, 11, 12, 13, 14, 15) +
                     if (road) listOf(20, 21, 22, 23, 24, 29, 31) else listOf(20, 22)
-                (0 until inventory.size).filter { inventory.getItem(it) != null } shouldBe occupied
+                (0 until inventory.size).filter { inventory.getItem(it) != null } shouldBe occupied + toggle
                 controller.onClick(clickEvent(player.openInventory, toggle))
-                player.openInventory.topInventory shouldBe inventory
+                verify(exactly = 1) { purchases.setSteerByLook(any(), checkNotNull(catalog[vehicle.id]), true, any()) }
             }
             verify(exactly = 0) { purchases.setRiderViewAutoHide(any(), any(), any(), any()) }
 
@@ -595,6 +598,63 @@ class MountGuiControllerTest : TestBase() {
             plainName(inventory.getItem(toggle)) shouldBe "Корпус: скрывается"
             controller.onClick(clickEvent(player.openInventory, toggle))
             verify(exactly = 1) { purchases.setRiderViewAutoHide(any(), pig, false, any()) }
+        } finally {
+            controller.shutdown()
+        }
+    }
+
+    @Test
+    fun `a test rider can only change steering without unlocking the vehicle`() {
+        val config = MountModuleConfig.load(dataPath)
+        val bike = checkNotNull(config.catalog()["ducati"])
+        val catalog = MountCatalog(listOf(bike))
+        var profile = MountProfile(0, false, false)
+        val ownership = mockk<MountOwnership> {
+            every { profile(any(), bike) } answers { profile }
+            every { favoriteMountId(any()) } returns null
+        }
+        val sessions = mockk<MountSessionController>(relaxed = true)
+        val purchases = mockk<MountPurchaseCoordinator>(relaxed = true)
+        every { purchases.setSteerByLook(any(), bike, any(), any()) } answers {
+            profile = profile.copy(steerByLook = thirdArg())
+            lastArg<(MountPurchaseResult) -> Unit>()(MountPurchaseResult.Success)
+        }
+        val controller = mountGuiController({ config }, { catalog }, ownership, mockk(relaxed = true), purchases, sessions)
+        val player = server.addPlayer("TestPilot")
+        controller.start()
+        try {
+            player.addAttachment(plugin, "arc.mounts.use", true)
+            controller.openList(player)
+            val locked = player.openInventory.topInventory
+            controller.onClick(clickEvent(player.openInventory, 0, ClickType.RIGHT))
+            player.openInventory.topInventory shouldBe locked
+            val admin = player.addAttachment(plugin, "arc.mounts.admin", true)
+            controller.openList(player)
+            val icon = checkNotNull(player.openInventory.topInventory.getItem(0))
+            checkNotNull(icon.itemMeta.lore()).flatMap(::controlKeys) shouldBe listOf("arc.ui.control.rmb")
+            controller.onClick(clickEvent(player.openInventory, 0, ClickType.RIGHT))
+            val trial = player.openInventory.topInventory
+            trial.size shouldBe 27
+            val toggle = trial.size - 3
+            plainName(trial.getItem(toggle)) shouldBe "Управление клавишами"
+            (0 until trial.size).filter { trial.getItem(it) != null } shouldBe listOf(4, trial.size - 9, toggle)
+            controller.onClick(clickEvent(player.openInventory, toggle, ClickType.SHIFT_LEFT))
+            controller.onClick(clickEvent(player.openInventory, trial.size - 5))
+            profile.steerByLook shouldBe false
+            controller.onClick(clickEvent(player.openInventory, toggle))
+            profile.steerByLook shouldBe true
+            profile.unlocked shouldBe false
+            plainName(player.openInventory.topInventory.getItem(toggle)) shouldBe "Управление по взгляду"
+            verify(exactly = 1) { sessions.reconcileSteering(player.uniqueId, bike.id, true) }
+            verify(exactly = 0) { sessions.reconcileSettings(any(), any(), any()) }
+            controller.onClick(clickEvent(player.openInventory, trial.size - 9))
+            plainName(player.openInventory.topInventory.getItem(0)) shouldBe plainName(icon)
+            controller.openDetail(player, bike.id)
+            plainName(player.openInventory.topInventory.getItem(toggle)) shouldBe "Управление по взгляду"
+            player.removeAttachment(admin)
+            controller.onClick(clickEvent(player.openInventory, toggle))
+            verify(exactly = 1) { purchases.setSteerByLook(any(), bike, any(), any()) }
+            verify(exactly = 0) { sessions.spawn(any(), any(), any(), any()) }
         } finally {
             controller.shutdown()
         }

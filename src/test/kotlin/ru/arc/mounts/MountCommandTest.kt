@@ -192,6 +192,29 @@ class MountCommandTest : StringSpec({
         }
     }
 
+    "admin trial and reboarding use only the vehicle steering preference, without unlocking or retuning it" {
+        val bike = checkNotNull(bundledMountCatalog()["ducati"])
+        val fixture = commandFixture(MountCatalog(listOf(bike)), admin = true)
+        val profile = MountProfile(0, true, false, selectedSpeedPercentage = 50, steerByLook = true)
+        every { fixture.ownership.profile(match { it.uniqueId == fixture.playerId }, bike) } returns profile
+        val level = bike.level(2)
+        val trial = MountRuntimeSettings(
+            level.speed, 1.1, level.handlingMultiplier, level.sprintMultiplier, level.scaleMultiplier,
+            null, false, emptyList(), steerByLook = true,
+        )
+        every { fixture.sessions.spawn(fixture.player, bike, trial, 43_200_000L) } returns MountSpawnResult.SUCCESS
+        val args = arrayOf("admin", "summon", bike.id, "2")
+        fixture.command.onCommand(fixture.player, fixture.bukkitCommand, "mount", args)
+        verify(exactly = 1) { fixture.sessions.spawn(fixture.player, bike, trial, 43_200_000L) }
+        verify(exactly = 0) { fixture.ownership.grantLevel(any(), any(), any()) }
+
+        every { fixture.ownership.profile(any(), bike) } returns profile.copy(level = 3, steerByLook = false)
+        trial.withVehicleSteering(fixture.player, bike, fixture.ownership) shouldBe trial.copy(steerByLook = false)
+        every { fixture.player.hasPermission("arc.mounts.use") } returns false
+        fixture.command.onCommand(fixture.player, fixture.bukkitCommand, "mount", args)
+        verify(exactly = 1) { fixture.sessions.spawn(any(), any(), any(), any()) }
+    }
+
     "non-admin cannot use administrative subcommands or see them in completion" {
         val fixture = commandFixture(catalog, admin = false)
 
@@ -455,6 +478,7 @@ private fun commandFixture(catalog: MountCatalog, admin: Boolean = false): Mount
     }
     val config = mockk<MountModuleConfig> {
         every { adminSessionDuration } returns java.time.Duration.ofSeconds(10)
+        every { sessionDuration } returns java.time.Duration.ofHours(12)
         every { tuning } returns MountTuningDefinition(listOf(50, 65, 80, 90, 100), listOf(110, 150, 200, 300, 400), listOf(110, 200, 400))
         every { message(any(), any()) } answers { secondArg() }
     }

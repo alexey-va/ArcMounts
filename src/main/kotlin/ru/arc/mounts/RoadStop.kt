@@ -3,6 +3,12 @@ package ru.arc.mounts
 import org.bukkit.Location
 import org.bukkit.util.BoundingBox
 
+/** At rest the preview radius can overlap a touching wall by less than .001 blocks. */
+internal fun RoadGeometry.seatBox(at: Location): BoundingBox {
+    val r = carrierRadius - .001
+    return BoundingBox(at.x - r, at.y + .01, at.z - r, at.x + r, at.y + 1.8, at.z + r)
+}
+
 /**
  * A branch may have grown over a parked bike. Roll it off the lip of the same
  * step, never through a wall, up a ledge, across a gap or into an unloaded chunk.
@@ -10,13 +16,12 @@ import org.bukkit.util.BoundingBox
  */
 internal fun RoadGeometry.boardingSpot(at: Location, visible: (Location) -> Boolean = { true }): Location? {
     val world = at.world
-    val r = carrierRadius
+    val body = seatBox(at)
     // A parked display may outlive the floor it was parked on. The whole
     // footprint counts here because a carrier can be resting on the lip.
-    val support = BoundingBox(at.x - r, at.y - .06, at.z - r, at.x + r, at.y, at.z + r)
+    val support = BoundingBox(body.minX, at.y - .06, body.minZ, body.maxX, at.y, body.maxZ)
     if (!world.loaded(support) || !world.hasCollisionsIn(support)) return null
     if (fits(at, at.yaw)) return at
-    val body = BoundingBox(at.x - r, at.y + .01, at.z - r, at.x + r, at.y + 1.8, at.z + r)
     if (!world.clearRoadBox(body)) return null
     val axis = RoadDrive(at.yaw).forward
     val side = MotionVector(axis.z, 0.0, -axis.x)

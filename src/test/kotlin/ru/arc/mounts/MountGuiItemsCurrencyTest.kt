@@ -207,12 +207,36 @@ class MountGuiItemsCurrencyTest : TestBase() {
     }
 
     @Test
+    fun `the open eye shows active look steering and the hint offers the opposite mode`() {
+        val config = MountModuleConfig(TestConfig(mapOf(
+            "gui.items.view.material" to "GLASS", "gui.items.view.customModelData" to 51843,
+            "gui.items.view-auto.material" to "ENDER_EYE", "gui.items.view-auto.customModelData" to 51844,
+        )))
+        val items = MountGuiItems({ config }, mockk(relaxed = true))
+        val keyboard = items.steeringItem(false)
+        keyboard.customModelDataOrNull shouldBe 51844
+        keyboard.plainLore().last() shouldBe "ЛКМ — рулить по взгляду"
+        val camera = items.steeringItem(true)
+        camera.customModelDataOrNull shouldBe 51843
+        camera.plainLore().last() shouldBe "ЛКМ — рулить клавишами"
+        camera.controlKeys() shouldBe listOf("arc.ui.control.lmb")
+    }
+
+    @Test
     fun `road hints use the pack controls with readable keyboard and mouse fallbacks`() {
         val config = bundledMountConfigForCurrency()
         val driving = mountText(config.message("road-controls", ""))
         driving.controls().map { it.key() } shouldBe listOf("arc.ui.control.ctrl", "arc.ui.control.shift")
         PlainTextComponentSerializer.plainText().serialize(driving) shouldBe
             "W газ · S назад · A/D руль · Ctrl ускорение · 2×Shift выход"
+        for ((key, text) in mapOf(
+            "road" to "W по взгляду · S назад · Ctrl ускорение · 2×Shift выход",
+            "jet" to "W по взгляду · Пробел взлёт · Ctrl форсаж · 2×Shift выход",
+            "submarine" to "W по взгляду · Пробел всплыть · Ctrl форсаж · 2×Shift выход",
+        )) {
+            val looking = mountText(config.message("$key-look-controls", ""))
+            PlainTextComponentSerializer.plainText().serialize(looking) shouldBe text
+        }
         val parked = mountText(config.message("road-parked", ""))
         parked.controls().map { it.key() } shouldBe listOf("rmb", "rmb", "shift", "rmb").map { "arc.ui.control.$it" }
         PlainTextComponentSerializer.plainText().serialize(parked) shouldBe

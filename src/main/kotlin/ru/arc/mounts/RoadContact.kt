@@ -15,19 +15,73 @@ internal class RoadBypass(val yaw: Float, val forward: Boolean, val shift: Doubl
     var travelled = 0.0
 }
 
-internal class RoadTurn(val tangent: MotionVector, var sliding: Boolean = false)
+internal class RoadTurn(val tangent: MotionVector, val normal: MotionVector) {
+    var sliding = false
+    var leaving = false
+
+    // Looking along the opposite side of the same wall also requests an exit.
+    fun steeringAway(aim: MotionVector) = aim.dot(normal) <= .01 || aim.dot(tangent) < -.4
+}
 
 internal fun RoadGeometry.constrainRoadMotion(
+    at: Location, current: RoadDrive, desired: RoadDrive, input: MountInputState, landed: Boolean = false,
+): RoadMotion {
+    val pending = rollOut
+    rollOut = null
+    if (pending != null && pending.world === at.world && abs(pending.y - at.y) < .01) {
+        easeOut(at, pending, current, desired, input)?.let { return it }
+    }
+    val checkCurb = landed || input.forwardAxis != 0.0 && retryTicks == 0
+    val motion = planRoadMotion(at, current, desired, input)
+    if (!checkCurb || motion.velocity != MotionVector.ZERO) return motion
+    // On landing, a wheel can already overlap a high curb. Every swept box
+    // then includes that contact, even while reversing. Ease the rider out
+    // on the same level with the same clearance checks as reboarding.
+    if (!overhangCaught(at, current.yaw) || !at.ground(at.x, at.z)) return motion
+    val origin = at.clone().also { it.yaw = current.yaw }
+    val road = boardingSpot(origin) { exit ->
+        if (exit.y != at.y) return@boardingSpot false
+        val delta = MotionVector(exit.x - at.x, 0.0, exit.z - at.z)
+        val direction = delta * (1.0 / delta.horizontalLength)
+        hasShoulder(at, direction, delta.horizontalLength) && wheelsSupported(exit, current.yaw, direction) &&
+            clearExit(at, current.yaw, delta)
+    } ?: return motion
+    return easeOut(at, road, current, desired, input) ?: motion
+}
+
+private fun RoadGeometry.easeOut(
+    at: Location, road: Location, current: RoadDrive, desired: RoadDrive, input: MountInputState,
+): RoadMotion? {
+    val delta = MotionVector(road.x - at.x, 0.0, road.z - at.z)
+    val left = delta.horizontalLength
+    if (left < .001 || left > 1.501 || !fits(road, current.yaw)) return null
+    val direction = delta * (1.0 / left)
+    if (!hasShoulder(at, direction, left) || !wheelsSupported(road, current.yaw, direction) ||
+        !clearExit(at, current.yaw, delta)) return null
+    val pushing = input.forwardAxis != 0.0 && desired.speed != 0.0
+    val distance = minOf(left, if (pushing) minOf(.25, abs(desired.speed)) else .20)
+    if (distance + .001 < left) rollOut = road
+    bypass = null
+    wallCourse = null
+    retryTicks = 0
+    val speed = if (pushing) distance.withSign(desired.speed) else 0.0
+    return RoadMotion(current.copy(speed = speed), direction * distance)
+}
+
+private fun RoadGeometry.planRoadMotion(
     at: Location, current: RoadDrive, desired: RoadDrive, input: MountInputState,
 ): RoadMotion {
-    val turn = bypass
-    val course = wallCourse
+    val gaze = desired.lookTarget
+    val turn = bypass?.takeIf { gaze == null || abs((gaze - it.yaw + 180f).mod(360f) - 180f) < 12f }
+    // Discard a pending return to the camera heading if the rider switches to keys.
+    // Keep the support check during a lift or brake, until the vehicle stops.
+    val course = wallCourse?.takeUnless { it.leaving && gaze == null && input.forwardAxis > 0.0 }
     val retry = retryTicks
     bypass = null
     wallCourse = null
     retryTicks = 0
     if (desired.speed == 0.0) return RoadMotion(desired, MotionVector.ZERO)
-    if (input.left || input.right || desired.steering != 0f || desired.yaw != current.yaw) {
+    if (input.left || input.right || desired.steering != 0f || gaze == null && desired.yaw != current.yaw) {
         return slideRoadMotion(at, current, desired)
     }
     // Keep checking the arc while rolling forward, even before first contact.
@@ -35,6 +89,10 @@ internal fun RoadGeometry.constrainRoadMotion(
     val coasting = course != null && desired.speed > 0.0 && input.forwardAxis <= 0.0
     if (!coasting && input.forwardAxis * desired.speed <= 0.0) return slideRoadMotion(at, current, desired)
     if (desired.speed > 0.0 && course != null) {
+        val aim = gaze?.let { RoadDrive(it).forward }
+        if (course.leaving || aim != null && !course.blocksLook(this, at, current, desired, aim)) {
+            return leaveWall(at, current, desired, course, aim)
+        }
         // Never hand an automatically chosen heading back to unrestricted
         // motion at the edge of a bridge. A/D and reverse remain available.
         if (!hasShoulder(at, course.tangent, maxOf(1.0, desired.speed))) {
@@ -80,6 +138,62 @@ internal fun RoadGeometry.constrainRoadMotion(
     return direct
 }
 
+/** With a fixed camera, don't steer straight back into the same wall every tick. */
+private fun RoadTurn.blocksLook(
+    geometry: RoadGeometry, at: Location, current: RoadDrive, desired: RoadDrive, aim: MotionVector,
+): Boolean {
+    if (steeringAway(aim)) return false
+    if (current.forward.dot(tangent) < .9999) return true
+    val forward = normal * (maxOf(desired.speed, 1.0) * 3.2)
+    val exit = at.clone().add(forward.x, 0.0, forward.z)
+    return !geometry.fitsSweep(at, current.yaw, exit, current.yaw)
+}
+
+/** Keep the bridge guard until the chassis catches up with the new camera heading. */
+private fun RoadGeometry.leaveWall(
+    at: Location, current: RoadDrive, desired: RoadDrive, turn: RoadTurn, aim: MotionVector?,
+): RoadMotion {
+    fun supported(motion: RoadMotion): Boolean {
+        val delta = motion.velocity
+        val end = at.clone().add(delta.x, 0.0, delta.z)
+        val side = turn.tangent
+        return end.ground(end.x, end.z) && wheelsSupported(end, motion.drive.yaw, side) &&
+            (current.yaw == motion.drive.yaw || wheelsSupported(end, current.yaw, side))
+    }
+    fun drift(delta: MotionVector): RoadMotion? {
+        val end = at.clone().add(delta.x, 0.0, delta.z)
+        fun tryHeading(yaw: Float): RoadMotion? {
+            val step = RoadMotion(desired.copy(yaw = yaw, speed = delta.horizontalLength), delta)
+            return step.takeIf { supported(it) && fitsSweep(at, current.yaw, end, yaw) }
+        }
+        // The rotation happens before the carrier moves. Free a pinned nose on the old heading first.
+        return tryHeading(desired.yaw) ?: if (desired.yaw != current.yaw) tryHeading(current.yaw) else null
+    }
+    turn.leaving = true
+    wallCourse = turn
+    val normal = turn.normal
+    val axis = desired.forward
+    val aligned = aim != null && axis.dot(aim) > .99999999
+    if (aim != null && !aligned && turn.steeringAway(aim)) {
+        val wanted = axis * desired.speed
+        val inward = wanted.dot(normal)
+        // Preserve the tangential component as the nose swings across the wall.
+        // Moving the other way at full speed before the car has turned can pin the outside corner.
+        if (inward > .001) drift(wanted + normal * (-inward - minOf(.18, inward)))?.let { return it }
+    }
+    val motion = slideRoadMotion(at, current, desired)
+    // A clipped tail may need a translation before the new yaw fits. Keep the safe pivot
+    // when it actually moves towards the gaze, never a slide back along the old course.
+    val pivoting = aim != null && motion.velocity.dot(aim) > .05 * desired.speed
+    if (motion.velocity != MotionVector.ZERO && (motion.drive.yaw == desired.yaw || pivoting) && supported(motion)) {
+        if (aligned && motion.drive.yaw == desired.yaw) wallCourse = null
+        return motion
+    }
+    // Ease back from the lip while turning. A stationary turn can leave a wheel over the edge.
+    if (aim != null) drift((turn.tangent + normal) * -minOf(.18, desired.speed * .5))?.let { return it }
+    return RoadMotion(current.copy(speed = 0.0), MotionVector.ZERO)
+}
+
 /** Once a long wall is confirmed, turn the actual chassis onto the open axis.
  *  Steering or reversing cancels the course immediately. */
 private fun RoadGeometry.startWallTurn(
@@ -107,7 +221,9 @@ private fun RoadGeometry.startWallTurn(
         val room = maxOf(2.0, drive.speed * 1.5)
         val exit = at.clone().add(side.x * room, 0.0, side.z * room)
         if (!fitsSweep(at, current.yaw, exit, current.yaw) || !hasShoulder(at, side, room)) return null
-        return followWall(at, current, drive, RoadTurn(side))
+        val normal = if (side.x != 0.0) MotionVector(0.0, 0.0, 1.0.withSign(axis.z))
+            else MotionVector(1.0.withSign(axis.x), 0.0, 0.0)
+        return followWall(at, current, drive, RoadTurn(side, normal))
     }
     // Prefer a supported short exit, then a longer road along the wall.
     // Air beyond a bridge railing must never win over a road.
@@ -129,12 +245,11 @@ private fun RoadGeometry.followWall(
 ): RoadMotion? {
     val side = turn.tangent
     val time = if (bike) BIKE_TURN else CAR_TURN
+    val away = turn.normal * -1.0
     val yaw = MountMotion.facingYaw(side, current.yaw, time, 1.0)
     val heading = drive.copy(yaw = yaw)
     val axis = heading.forward
     val distance = drive.speed
-    val away = if (side.x != 0.0) MotionVector(0.0, 0.0, -1.0.withSign(current.forward.z))
-        else MotionVector(-1.0.withSign(current.forward.x), 0.0, 0.0)
     fun attempt(travel: MotionVector, steer: RoadDrive = heading): RoadMotion? {
         val end = at.clone().add(travel.x, 0.0, travel.z)
         if (!fitsSweep(at, current.yaw, end, steer.yaw)) return null
@@ -147,7 +262,7 @@ private fun RoadGeometry.followWall(
             val nose = leadingBox(end, steer).union(leadingBox(end, current))
             if (!end.world.clearRoadBox(nose.expandDirectional(-away.x * .36, 0.0, -away.z * .36))) return null
         }
-        if (steer.yaw != MountMotion.facingYaw(side, steer.yaw, time, 1.0) ||
+        if (drive.lookTarget != null || steer.yaw != MountMotion.facingYaw(side, steer.yaw, time, 1.0) ||
             !hasShoulder(end, side, maxOf(2.0, distance * 1.5))) wallCourse = turn
         return RoadMotion(steer.copy(speed = travel.horizontalLength), travel)
     }
@@ -163,7 +278,7 @@ private fun RoadGeometry.followWall(
     // The asymmetric driver's seat can put the outside corner in the wall
     // before Paper moves the carrier. Make a little space, then resume the turn.
     val back = minOf(.18, distance * .5)
-    return attempt(side * minOf(drift.horizontalLength, distance * .8) + away * back, drive)
+    return attempt(side * minOf(drift.horizontalLength, distance * .8) + away * back, drive.copy(yaw = current.yaw))
 }
 
 private val BIKE_TURN = java.time.Duration.ofMillis(375)
@@ -226,6 +341,12 @@ private fun RoadGeometry.startBypass(at: Location, current: RoadDrive, drive: Ro
                     // A diagonal approach reaches the widest part of a square post
                     // after its leading corner. The exit also needs solid ground.
                     if ((1..4).any { !world.clearRoadBox(lane.shift(through.x, 0.0, through.z)) }) continue
+                    // A diagonal lane can clear the first corner but run straight into the
+                    // same fence as soon as the steering returns to the camera heading.
+                    if (drive.lookTarget != null && minOf(abs(along.x), abs(along.z)) > .035) {
+                        val exit = along * maxOf(2.5, 3.2 * abs(drive.speed))
+                        if (!world.clearRoadPath(lane, exit.x, exit.z)) continue
+                    }
                     if (!supported(at, lane, across, side, along, ahead + 2.0 * clearance + 1.0)) continue
                     // A car starting nose-to-post has less room. Keep the curve
                     // long enough that its peak slope (1.5 * shift / length) fits.
