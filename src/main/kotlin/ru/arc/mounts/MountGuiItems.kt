@@ -80,8 +80,8 @@ internal class MountGuiItems(
         purpose: MountListPurpose = MountListPurpose.COLLECTION,
     ): ItemStack {
         val rarity = rarity(mount.rarity)
-        val vehicle = mount.roadVehicle
-        val typeValue = if (vehicle != null) copy("list.type-road", "<#92bed8>Наземный")
+        val vehicle = mount.vehicle
+        val typeValue = if (vehicle is RoadVehicle) copy("list.type-road", "<#92bed8>Наземный")
             else "${movementColor(mount.movement)}${movementName(mount.movement)}"
         val skin = escape(skinName(mount, profile.activeSkinId))
         val commonValues =
@@ -176,10 +176,10 @@ internal class MountGuiItems(
                             )
                         addAll(stats.take(5))
                         if (mount.movement == MountMovement.WALKING) add(stats.getOrElse(5) { "" })
-                        if (vehicle == null) {
-                            add(stats.getOrElse(6) { "<#8c8c8c>Облик: <#e6fff3>$skin" })
-                        } else {
-                            addAll(
+                        when (vehicle) {
+                            null -> add(stats.getOrElse(6) { "<#8c8c8c>Облик: <#e6fff3>$skin" })
+                            is Craft -> addAll(craftLore(vehicle))
+                            is RoadVehicle -> addAll(
                                 copyLines(
                                     "detail.road-lore",
                                     listOf(
@@ -809,7 +809,7 @@ internal class MountGuiItems(
                         copy("detail.glow-disabled-name", "<#969696>Свечение: выключено")
                     },
                     actionLore(
-                        if (mount.roadVehicle != null) emptyList()
+                        if (mount.vehicle != null) emptyList()
                         else copyLines("detail.glow-enabled-lore", listOf("<#8c8c8c>Свечение куплено навсегда.")),
                         if (profile.glowEnabled) "выключить" else "включить",
                     ),
@@ -1167,8 +1167,30 @@ internal class MountGuiItems(
 
     private fun formatSpeed(value: Double): String = "%.2f".format(java.util.Locale.ROOT, value).trimEnd('0').trimEnd('.')
 
+    private fun craftLore(craft: Craft): List<String> {
+        val jet = craft == Craft.JET
+        return copyLines(
+            "detail.craft-lore",
+            listOf(
+                "",
+                "<white>W<#e6fff3> газ · <white>S<#e6fff3> тормоз · <white>A/D<#e6fff3> руль",
+                "<space><#e6fff3> <lift> · <ctrl><#e6fff3> форсаж",
+                "<#b8b8b8>На ходу смотрите вверх/вниз.",
+                "<#e6fff3>2×<shift> — выйти",
+                "<#b8b8b8>Стоянка <parking> · <#ffcf70>2 мин",
+                "",
+                "<#92bed8>Личный багажник <#e6fff3>· <slots> мест",
+                "<#b8b8b8>На каждом сервере свой.",
+                "<#e6fff3>Открыть <rmb><#e6fff3> сзади / <shift>+<rmb>",
+            ),
+            "lift" to copy("detail.${craft.id}-lift", if (jet) "взлёт" else "всплытие"),
+            "parking" to copy("detail.${craft.id}-parking", if (jet) "на земле" else "в воде"),
+            "slots" to craft.trunkSize.toString(),
+        )
+    }
+
     private fun mountFeature(mount: MountDefinition): String? {
-        mount.roadVehicle?.let {
+        mount.vehicle?.let {
             return copy("list.road-feature", "<#ffacd5>Багажник на <slots> мест", "slots" to it.trunkSize.toString())
         }
         val name = if (mount.passengerSeats > 0) {

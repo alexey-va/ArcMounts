@@ -6,7 +6,7 @@ providers; this plugin consumes those services and owns mount gameplay.
 
 The two immutable Maven coordinates have independent versions:
 
-- Runtime plugin: `ru.ruscrafting:ArcMounts:0.1.28`
+- Runtime plugin: `ru.ruscrafting:ArcMounts:0.1.29`
 - Java API: `ru.ruscrafting.arc:arc-mounts-api:0.1.1`
 
 ARC shades the API at runtime. Add-ons compile against the API and must not
@@ -15,13 +15,43 @@ Change `mountsApiVersion` before publishing any public API contract change;
 never overwrite a published version. Runtime plugin releases can advance
 without changing the API version.
 
-## Road vehicles
+## Personal vehicles
 
-Use `/mount admin summon ducati` or `/mount admin summon vesta` for a full
-ride at maximum level without changing ownership. To unlock one permanently
-for a player, use e.g. `/mount admin grant level PlayerName ducati 3`.
-Owners use the ground category in `/mount`. Both vehicles require the
-matching `arc:mounts` item models and sound events from the server pack.
+Admins can start a full ride at the maximum level without changing ownership.
+Owners select their vehicles in the corresponding category of `/mount`.
+All four use the server resource pack and have three grant-only levels.
+For example, `/mount admin grant level PlayerName jet 3` unlocks the jet.
+
+| Vehicle | Test ride | Category | Storage |
+| --- | --- | --- | --- |
+| Ducati V4 | `/mount admin summon ducati` | Ground | 9 |
+| LADA Vesta NG | `/mount admin summon vesta` | Ground | 27 |
+| Истребитель «Сокол» | `/mount admin summon jet` | Air | 18 |
+| Подлодка «Наутилус» | `/mount admin summon submarine` | Water | 27 |
+
+### Air and water
+
+Use W for thrust, A/D to turn and sprint to accelerate. Look up or down
+while moving forward to climb or descend. Space takes the jet off the
+runway and surfaces the submarine. S brakes and reverses the submarine
+or a grounded jet. In flight, S brakes and descends. Releasing thrust
+lets the jet settle and the submarine hold depth.
+
+Summon the submarine in water deep enough for its 0.76 block draft.
+The cabin supplies air only while riding. A parked boat can be boarded
+again in the water. A jet parks only on the ground. Exiting in flight
+uses the configured slow falling duration.
+
+The client receives four display parts for the jet and three for the boat.
+Keep the player attachment and hinge coordinates in `CraftModel.kt` aligned
+with `scripts/assets/jet.py` and `scripts/assets/submarine.py` in the ops
+repository. Test a launch, landing and reboarding in both game modes after
+a carrier or Paper update. The boat must stay at the same depth.
+`scripts/assets/sky_sea_sounds.py` generates 23 events. Ignition blends
+into the first loop after 28 ticks. Each following take lasts 24 ticks
+and overlaps the next one by four ticks. Publish the pack before activation.
+
+### Road vehicles
 
 W accelerates, S brakes and reverses, A/D steer, sprint boosts speed and the
 mouse controls the camera. With the wheel straight, a clear shoulder lets
@@ -39,15 +69,17 @@ Publish the pack with all 58 events before activation. At idle and cruise the
 client plays successive parts of a continuous take attached to the driver.
 The invisible carrier is silent, so clients discard sounds attached to it.
 
+### Parking and storage
+
 Press and release sneak twice within one second or use `/mount exit`.
-On the ground this parks the vehicle for up to two minutes within the
-current ride. Right-click the body to get back in.
+On the ground, or in water for the submarine, the vehicle stays parked
+for up to two minutes within the current ride. Right-click the body to get back in.
 Right-click the rear or sneak and right-click anywhere on the vehicle to
 open storage. Only the driver has access. A new summon, logout, death, world
 change or chunk unload clears the parked model.
 
-Each backend keeps separate storage for each owner and vehicle (9 slots on the
-Ducati, 27 on the Vesta). Vehicle certificates are disabled to preserve access.
+Each backend keeps separate storage for each owner and vehicle.
+Vehicle certificates are disabled to preserve access.
 The files live under `plugins/ARC/data/mount-trunks/<uuid>/`. Back up this
 directory together with the corresponding player inventory snapshots.
 HuskSync carries a revision for each local trunk in the inventory profile.

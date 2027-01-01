@@ -8,6 +8,7 @@ import io.mockk.mockk
 import io.mockk.spyk
 import io.mockk.verify
 import org.bukkit.Input
+import org.bukkit.Fluid
 import org.bukkit.Location
 import org.bukkit.Material
 import org.bukkit.Server
@@ -92,9 +93,24 @@ class MountAquaticLifecycleTest : StringSpec({
         }
     }
 
-    "all aquatic catalog mounts retain the summon gate and get five continuous dry seconds" {
+    "the submarine needs water even when a stale player flag or lava qualifies other swimmers" {
         withAquaticConfig { config ->
-            val swimming = config.catalog().all.filter { it.movement == MountMovement.SWIMMING }
+            val sub = checkNotNull(config.catalog()["submarine"])
+            sub.movement shouldBe MountMovement.SWIMMING
+            sub.vehicle shouldBe Craft.SUBMARINE
+            val fixture = AquaticFixture(config, sub)
+            for (material in listOf(Material.AIR, Material.LAVA)) {
+                fixture.waterOverride = true
+                fixture.materialOverride = material
+                fixture.summon() shouldBe MountSpawnResult.WATER_REQUIRED
+                fixture.controller.activeSessionCount() shouldBe 0
+            }
+        }
+    }
+
+    "the aquatic creatures retain the summon gate and get five continuous dry seconds" {
+        withAquaticConfig { config ->
+            val swimming = config.catalog().all.filter { it.movement == MountMovement.SWIMMING && it.vehicle == null }
             swimming.size shouldBe 11
             swimming.forEach { definition ->
                 val fixture = AquaticFixture(config, definition)
@@ -121,10 +137,10 @@ class MountAquaticLifecycleTest : StringSpec({
         }
     }
 
-    "bundled first-level aquatic mounts and all dolphin levels clear the surface and return on one arc" {
+    "first-level aquatic creatures and all dolphin levels clear the surface and return on one arc" {
         withAquaticConfig { config ->
             val catalog = config.catalog()
-            val cases = catalog.all.filter { it.movement == MountMovement.SWIMMING }.map { it to 1 } +
+            val cases = catalog.all.filter { it.movement == MountMovement.SWIMMING && it.vehicle == null }.map { it to 1 } +
                 listOf(checkNotNull(catalog["dolphin"]) to 2, checkNotNull(catalog["dolphin"]) to 3)
             cases.forEach { (definition, level) ->
                 val fixture = AquaticFixture(config, definition, level)
@@ -325,6 +341,7 @@ private class AquaticFixture(private val config: MountModuleConfig, private val 
         every { plugin.server } returns server
         every { plugin.dataFolder } returns Files.createTempDirectory("arc-mounts-aquatic-plugin-").toFile()
         every { world.name } returns "aquatic_test"
+        every { world.isChunkLoaded(any<Int>(), any<Int>()) } returns true
         every { world.minHeight } returns -64
         every { world.maxHeight } returns 320
         every { world.worldBorder.isInside(any()) } returns true
@@ -332,6 +349,11 @@ private class AquaticFixture(private val config: MountModuleConfig, private val 
         every { world.getBlockAt(any<Location>()) } returns block
         every { block.type } answers { materialOverride ?: if (position.y < 64.0 && waterOverride != false) Material.WATER else Material.AIR }
         every { block.isLiquid } answers { block.type == Material.WATER }
+        if (definition.vehicle == Craft.SUBMARINE) {
+            val fluid = mockk<io.papermc.paper.block.fluid.FluidData>()
+            every { world.getFluidData(any<Int>(), any<Int>(), any<Int>()) } returns fluid
+            every { fluid.fluidType } answers { if (block.type == Material.LAVA) Fluid.LAVA else Fluid.EMPTY }
+        }
         every { player.uniqueId } returns UUID.randomUUID()
         every { player.name } returns "AquaticPilot"
         every { player.isOnline } returns true

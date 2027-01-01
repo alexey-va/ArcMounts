@@ -27,25 +27,25 @@ import java.util.concurrent.ConcurrentHashMap
 
 /** Paper thread. A random revision travels in the same profile as the player's inventory, never the cargo. */
 internal interface MountTrunkReceipts : AutoCloseable {
-    fun read(player: Player, type: RoadVehicle): UUID?
-    fun stamp(player: Player, type: RoadVehicle, revision: UUID)
+    fun read(player: Player, type: MountVehicle): UUID?
+    fun stamp(player: Player, type: MountVehicle, revision: UUID)
     override fun close() {}
 }
 
 /** Only for standalone servers with native playerdata. Network profiles never use a local PDC fallback. */
 internal class MountTrunkLocalReceipts(plugin: Plugin) : MountTrunkReceipts {
-    private val keys = RoadVehicle.entries.associateWith { NamespacedKey(plugin, "local_trunk_${it.id}") }
-    override fun read(player: Player, type: RoadVehicle): UUID? =
+    private val keys = MountVehicle.entries.associateWith { NamespacedKey(plugin, "local_trunk_${it.id}") }
+    override fun read(player: Player, type: MountVehicle): UUID? =
         player.persistentDataContainer.get(keys.getValue(type), PersistentDataType.STRING)?.let(UUID::fromString)
-    override fun stamp(player: Player, type: RoadVehicle, revision: UUID) {
+    override fun stamp(player: Player, type: MountVehicle, revision: UUID) {
         player.persistentDataContainer.set(keys.getValue(type), PersistentDataType.STRING, revision.toString())
     }
 }
 
 /** All backends register the same type. Updating one local trunk preserves every other node's revisions. */
 internal class MountTrunkStamps(private val values: Map<String, UUID>) : Data {
-    fun get(server: String, type: RoadVehicle) = values["$server/${type.id}"]
-    fun with(server: String, type: RoadVehicle, revision: UUID) =
+    fun get(server: String, type: MountVehicle) = values["$server/${type.id}"]
+    fun with(server: String, type: MountVehicle, revision: UUID) =
         MountTrunkStamps(values + ("$server/${type.id}" to revision))
 
     override fun apply(holder: UserDataHolder, plugin: HuskSync) {
@@ -96,13 +96,13 @@ internal class MountTrunkHuskReceipts(
         plugin.server.pluginManager.registerEvents(this, plugin)
     }
 
-    override fun read(player: Player, type: RoadVehicle): UUID? {
+    override fun read(player: Player, type: MountVehicle): UUID? {
         val user = api.getUser(player)
         check(!user.isLocked) { "Player profile is synchronizing" }
         return MountTrunkStamps.from(user.customDataStore[MountTrunkStamps.ID]).get(node, type)
     }
 
-    override fun stamp(player: Player, type: RoadVehicle, revision: UUID) {
+    override fun stamp(player: Player, type: MountVehicle, revision: UUID) {
         val user = api.getUser(player)
         check(!user.isLocked) { "Player profile is synchronizing" }
         val store = user.customDataStore
@@ -134,7 +134,7 @@ internal class MountTrunkHuskReceipts(
                 if (actual != payload(captured) || !actual.has(Identifier.INVENTORY.toString())) return@submit
                 val raw = actual.get(MountTrunkStamps.ID.toString())?.asString ?: return@submit
                 val stamps = MountTrunkStamps.deserialize(raw)
-                for (type in RoadVehicle.entries) {
+                for (type in MountVehicle.entries) {
                     val revision = stamps.get(node, type) ?: continue
                     MountTrunkStore(root, MountTrunkKey(owner.uuid, type)).confirm(revision)
                 }

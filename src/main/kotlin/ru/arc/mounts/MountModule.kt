@@ -240,7 +240,7 @@ internal class MountModule(
         fun canDrive(player: Player, mount: MountDefinition): Boolean =
             player.hasPermission("arc.mounts.use") && transfers?.isBusy(player.uniqueId) != true &&
                 (player.hasPermission("arc.mounts.admin") || loadedOwnership.hasLevel(player.uniqueId, mount))
-        if (loadedCatalog.all.any { it.roadVehicle != null }) {
+        if (loadedCatalog.all.any { it.vehicle != null }) {
             parking = RoadParking(plugin, MountTrunks(plugin, dataPath, io, scheduler, loadedConfig), loadedConfig, ::canDrive)
         }
         val controller =

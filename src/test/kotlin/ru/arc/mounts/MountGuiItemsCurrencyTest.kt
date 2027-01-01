@@ -142,13 +142,19 @@ class MountGuiItemsCurrencyTest : TestBase() {
         listOfNotNull(this as? TextComponent) + children().flatMap { it.textParts() }
 
     @Test
-    fun `road vehicle icons show the real models and only owners see parking and trunk controls`() {
+    fun `vehicle icons show the real models and only owners see parking and trunk controls`() {
         val config = bundledMountConfigForCurrency()
         val catalog = config.catalog()
         val items = MountGuiItems({ config }, mockk(relaxed = true))
         val owner = MountProfile(1, false, false)
         val locked = owner.copy(level = 0)
-        for ((id, slots) in mapOf("ducati" to 9, "vesta" to 27)) {
+        val names = mapOf(
+            "ducati" to "Ducati V4",
+            "vesta" to "LADA Vesta NG",
+            "jet" to "Истребитель «Сокол»",
+            "submarine" to "Подлодка «Наутилус»",
+        )
+        for ((id, slots) in mapOf("ducati" to 9, "vesta" to 27, "jet" to 18, "submarine" to 27)) {
             val mount = checkNotNull(catalog[id])
             val preview = items.mountIcon(mount, locked)
             val entry = items.mountIcon(mount, owner)
@@ -156,7 +162,7 @@ class MountGuiItemsCurrencyTest : TestBase() {
             for (icon in listOf(preview, entry, detail)) {
                 icon.itemMeta.itemModel?.toString() shouldBe "arc:mounts/$id"
                 icon.customModelDataOrNull shouldBe null
-                icon.plainName() shouldBe if (id == "ducati") "Ducati V4" else "LADA Vesta NG"
+                icon.plainName() shouldBe names.getValue(id)
                 icon.plainLore().none { "Цена" in it || "💰" in it || "\uE516" in it || "пассажир" in it } shouldBe true
                 val meta = icon.itemMeta
                 (listOf(checkNotNull(meta.displayName())) + checkNotNull(meta.lore())).forEach {
@@ -167,11 +173,32 @@ class MountGuiItemsCurrencyTest : TestBase() {
             preview.plainLore().last() shouldBe mount.acquisition
             entry.plainLore().contains("Багажник на $slots мест") shouldBe true
             entry.plainLore().takeLast(2) shouldBe listOf("ЛКМ — призвать", "ПКМ — настроить")
-            detail.plainLore().takeLast(7) shouldBe listOf(
-                "", "ПКМ — сесть за руль", "2×Shift — выйти и припарковать на 2 мин",
-                "", "Личный багажник · $slots мест", "На каждом сервере свой.", "ПКМ сзади или Shift+ПКМ — открыть",
-            )
-            detail.controlKeys() shouldBe listOf("rmb", "shift", "rmb", "shift", "rmb").map { "arc.ui.control.$it" }
+            if (mount.vehicle is Craft) {
+                val jet = id == "jet"
+                val type = if (jet) "Летающий" else "Водный"
+                val lift = if (jet) "взлёт" else "всплытие"
+                val parking = if (jet) "на земле" else "в воде"
+                preview.plainLore().first(String::isNotEmpty).startsWith("$type · ") shouldBe true
+                entry.plainLore().first(String::isNotEmpty) shouldBe "$type · Уровень 1/3"
+                detail.plainLore().takeLast(10) shouldBe listOf(
+                    "", "W газ · S тормоз · A/D руль", "Пробел $lift · Ctrl форсаж",
+                    "На ходу смотрите вверх/вниз.", "2×Shift — выйти", "Стоянка $parking · 2 мин",
+                    "", "Личный багажник · $slots мест", "На каждом сервере свой.", "Открыть ПКМ сзади / Shift+ПКМ",
+                )
+                detail.controlKeys() shouldBe listOf("space", "ctrl", "shift", "rmb", "shift", "rmb").map { "arc.ui.control.$it" }
+                val hint = mountText(config.message("$id-controls", ""))
+                hint.controls().map { it.key() } shouldBe listOf("space", "ctrl", "shift").map { "arc.ui.control.$it" }
+                val title = mountText(config.message("trunk.$id-title", ""))
+                PlainTextComponentSerializer.plainText().serialize(title) shouldBe
+                    if (jet) "Сокол · на этом сервере" else "Наутилус · на этом сервере"
+            } else {
+                entry.plainLore().first(String::isNotEmpty) shouldBe "Наземный · Уровень 1/3"
+                detail.plainLore().takeLast(7) shouldBe listOf(
+                    "", "ПКМ — сесть за руль", "2×Shift — выйти и припарковать на 2 мин",
+                    "", "Личный багажник · $slots мест", "На каждом сервере свой.", "ПКМ сзади или Shift+ПКМ — открыть",
+                )
+                detail.controlKeys() shouldBe listOf("rmb", "shift", "rmb", "shift", "rmb").map { "arc.ui.control.$it" }
+            }
             items.levelsItem(mount, owner, purchaseAvailable = true).plainLore() shouldBe listOf("", mount.acquisition)
             val glow = items.glowItem(mount, owner.copy(glowOwned = true))
             glow.plainLore() shouldBe listOf("", "ЛКМ — выключить")

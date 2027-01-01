@@ -22,7 +22,7 @@ class MountTransferFlowTest : StringSpec({
         val catalog = MountModuleConfig.load(Files.createTempDirectory("arc-mounts-transfer-"), nativeValidation = false).catalog()
         val lp = mockk<LuckPerms>()
         val transfers = LuckPermsMountTransfers(lp)
-        for (vehicle in RoadVehicle.entries) {
+        for (vehicle in MountVehicle.entries) {
             val mount = checkNotNull(catalog[vehicle.id])
             val issuer = UUID.randomUUID()
             val recipient = UUID.randomUUID()

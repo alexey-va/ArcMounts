@@ -360,7 +360,7 @@ class MountGuiController(
             inventory.setItem(layout.slot("glow").index, items.glowItem(mount, profile, merchantAvailable = purchaseAllowed))
         }
         if (mount.skins.isNotEmpty()) inventory.setItem(layout.slot("skins").index, items.skinsItem(mount, profile))
-        if (mount.roadVehicle == null) {
+        if (mount.vehicle == null) {
             inventory.setItem(layout.slot("rider-view").index, items.riderViewTuningItem(mount, profile))
         }
         abilitySlots.forEach { (slot, abilityId) ->
@@ -693,7 +693,7 @@ class MountGuiController(
                 mount.glowPrice != null && configProvider().purchasesEnabled && requireMerchantForPurchase(player, holder) ->
                     openConfirm(player, mount, ConfirmAction.Glow, holder)
             }
-            layout.slot("rider-view").index -> if (mount.roadVehicle == null) {
+            layout.slot("rider-view").index -> if (mount.vehicle == null) {
                 purchases.setRiderViewAutoHide(subject(player), mount, !mount.effectiveRiderViewAutoHide(profile)) {
                     handlePurchaseResult(player, mount, it, holder)
                 }

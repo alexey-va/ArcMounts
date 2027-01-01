@@ -554,7 +554,7 @@ class MountGuiControllerTest : TestBase() {
     }
 
     @Test
-    fun `road cards leave the rider view cell transparent and inert while a normal pig keeps its toggle`() {
+    fun `vehicle cards leave the rider view cell transparent and inert while a normal pig keeps its toggle`() {
         val config = MountModuleConfig.load(dataPath)
         val catalog = config.catalog()
         val ownership = mockk<MountOwnership> {
@@ -573,14 +573,17 @@ class MountGuiControllerTest : TestBase() {
         val player = server.addPlayer("RoadRider")
         controller.start()
         try {
-            for (vehicle in RoadVehicle.entries) {
+            for (vehicle in MountVehicle.entries) {
                 controller.openDetail(player, vehicle.id)
                 val inventory = player.openInventory.topInventory
-                inventory.size shouldBe 36
-                inventory.getItem(33) shouldBe null
-                (0 until inventory.size).filter { inventory.getItem(it) != null } shouldBe
-                    listOf(1, 2, 4, 11, 12, 13, 14, 15, 20, 21, 22, 23, 24, 29, 31)
-                controller.onClick(clickEvent(player.openInventory, 33))
+                val road = vehicle is RoadVehicle
+                inventory.size shouldBe if (road) 36 else 27
+                val toggle = inventory.size - 3
+                inventory.getItem(toggle) shouldBe null
+                val occupied = listOf(1, 2, 4, 11, 12, 13, 14, 15) +
+                    if (road) listOf(20, 21, 22, 23, 24, 29, 31) else listOf(20, 22)
+                (0 until inventory.size).filter { inventory.getItem(it) != null } shouldBe occupied
+                controller.onClick(clickEvent(player.openInventory, toggle))
                 player.openInventory.topInventory shouldBe inventory
             }
             verify(exactly = 0) { purchases.setRiderViewAutoHide(any(), any(), any(), any()) }
@@ -619,7 +622,7 @@ class MountGuiControllerTest : TestBase() {
         val ownership = mockk<MountOwnership> {
             every { profile(any(), any()) } answers {
                 val mount = secondArg<MountDefinition>()
-                val owned = mount.roadVehicle != null || (ownsPig && mount.id == "pig")
+                val owned = mount.vehicle != null || (ownsPig && mount.id == "pig")
                 MountProfile(if (owned) 2 else 0, false, false)
             }
             every { favoriteMountId(any()) } returns null
@@ -632,7 +635,7 @@ class MountGuiControllerTest : TestBase() {
         player.addAttachment(plugin, "arc.mounts.use", true)
         controller.start()
         try {
-            for (vehicle in RoadVehicle.entries) {
+            for (vehicle in MountVehicle.entries) {
                 transfer.confirm(player, vehicle.id)
                 PlainTextComponentSerializer.plainText().serialize(checkNotNull(player.nextComponentMessage())) shouldBe
                     "Транспорт с личным багажником нельзя передать."

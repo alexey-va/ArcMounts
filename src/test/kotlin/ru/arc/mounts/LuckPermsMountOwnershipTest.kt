@@ -108,8 +108,8 @@ class LuckPermsMountOwnershipTest : StringSpec({
                 }
             }.toSet()
             catalog.all.sumOf { it.skins.size } shouldBe 793
-            expected.size shouldBe 1118
-            for (id in listOf("ducati", "vesta")) {
+            expected.size shouldBe 1122
+            for (id in listOf("ducati", "vesta", "jet", "submarine")) {
                 expected.filter { it.startsWith("arc.mounts.$id.") }.toSet() shouldBe
                     setOf("arc.mounts.$id.3", "arc.mounts.$id.glow")
             }

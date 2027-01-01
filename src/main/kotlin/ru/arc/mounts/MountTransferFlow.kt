@@ -9,7 +9,7 @@ import java.util.UUID
 import java.util.concurrent.CompletableFuture
 
 // Trunks are personal and local to each server. A certificate would remove access on every server.
-internal val MountDefinition.transferable: Boolean get() = roadVehicle == null
+internal val MountDefinition.transferable: Boolean get() = vehicle == null
 
 /**
  * Spawn-owned mount escrow. Call from the main thread; continuations use the owning lifecycle scope.

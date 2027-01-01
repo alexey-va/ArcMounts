@@ -33,6 +33,39 @@ class MountTrunksTest : TestBase() {
     }
 
     @Test
+    fun `jet and submarine keep separate persistent cargo across shutdown for the same pilot`() {
+        val pilot = server.addPlayer("Pilot")
+        val friend = server.addPlayer("Guest")
+        val cargo = mapOf(Craft.JET to ItemStack.of(Material.FEATHER, 7), Craft.SUBMARINE to ItemStack.of(Material.KELP, 42))
+        BoundedAsyncExecutor("craft-trunks-test").use { io ->
+            trunks(io).use { trunks ->
+                for ((craft, item) in cargo) {
+                    trunks.open(pilot, craft.id, { true }) {} shouldBe true
+                    settle(io)
+                    val chest = pilot.openInventory.topInventory
+                    chest.size shouldBe craft.trunkSize
+                    chest.isEmpty shouldBe true
+                    chest.setItem(chest.size - 1, item.clone())
+                    pilot.closeInventory(InventoryCloseEvent.Reason.PLAYER)
+                    settle(io)
+                }
+            }
+            trunks(io).use { trunks ->
+                for ((craft, item) in cargo) {
+                    trunks.open(pilot, craft.id, { true }) {} shouldBe true
+                    trunks.open(friend, craft.id, { true }) {} shouldBe true
+                    settle(io)
+                    pilot.openInventory.topInventory.getItem(craft.trunkSize - 1) shouldBe item
+                    friend.openInventory.topInventory.isEmpty shouldBe true
+                    trunks.closeFor(pilot.uniqueId)
+                    trunks.closeFor(friend.uniqueId)
+                    settle(io)
+                }
+            }
+        }
+    }
+
+    @Test
     fun `ordinary close and shutdown keep separate native stacks per owner and vehicle`() {
         val owner = server.addPlayer("RoadOwner")
         val friend = server.addPlayer("RoadFriend")

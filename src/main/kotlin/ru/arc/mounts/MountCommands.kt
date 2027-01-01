@@ -196,11 +196,16 @@ class MountCommand(
                         glow = false,
                         abilityUpgrades = mount.abilities.upgrades,
                     ),
-                // Road vehicles have no merchant listing. Let an admin take a normal ride without granting ownership.
-                durationMillis = if (mount.roadVehicle != null) config().sessionDuration.toMillis() else config().adminSessionDuration.toMillis(),
+                // Personal vehicles have no merchant listing. Let an admin take a normal ride without granting ownership.
+                durationMillis = if (mount.vehicle != null) config().sessionDuration.toMillis() else config().adminSessionDuration.toMillis(),
             )
         if (result != MountSpawnResult.SUCCESS) {
-            player.sendMessage(TextUtils.mm("<red>Не удалось призвать маунта: <white>${result.name.lowercase()}<red>.", true))
+            val text = when (result) {
+                MountSpawnResult.CRAFT_BLOCKED -> config().message("craft-blocked", "<yellow>Мало места для корпуса. Попробуйте на открытом участке.")
+                MountSpawnResult.WATER_REQUIRED -> config().message("water-required", "<aqua>Водного маунта можно призвать только в воде.")
+                else -> "<red>Не удалось призвать маунта: <white>${result.name.lowercase()}<red>."
+            }
+            player.sendMessage(TextUtils.mm(text, true))
         }
     }
 

@@ -20,7 +20,15 @@ internal const val PARKING_MILLIS = 120_000L
 
 internal data class ParkingTarget(val z: Float, val width: Float, val height: Float, val trunk: Boolean = false)
 
-internal fun parkingTargets(type: RoadVehicle) = when (type) {
+internal fun parkingTargets(type: MountVehicle) = when (type) {
+    Craft.JET -> listOf(
+        ParkingTarget(0f, 1.8f, 2.1f), ParkingTarget(1.75f, 1.55f, 1.38f),
+        ParkingTarget(-1.5f, 1.6f, 1.58f), ParkingTarget(-3.12f, 1.6f, 1.53f, true),
+    )
+    Craft.SUBMARINE -> listOf(
+        ParkingTarget(.23f, 1.86f, 2.1f), ParkingTarget(1.74f, 1.42f, 1.52f),
+        ParkingTarget(-1.45f, 1.59f, 1.72f, true),
+    )
     RoadVehicle.DUCATI -> listOf(ParkingTarget(.25f, .95f, 1.18f), ParkingTarget(-.68f, .8f, 1.12f, true))
     RoadVehicle.VESTA -> listOf(
         ParkingTarget(.08f, 1.98f, 1.72f), ParkingTarget(1.7f, 1.54f, 1.13f),
@@ -39,7 +47,7 @@ internal class RoadParking(
         val owner: UUID,
         val seat: Location,
         val definition: MountDefinition,
-        val model: RoadVehicleModel,
+        val model: VehicleModel,
         val expires: Long,
         val board: (Player) -> MountSpawnResult,
     ) {
@@ -55,7 +63,7 @@ internal class RoadParking(
     }
 
     fun park(
-        player: Player, definition: MountDefinition, location: Location, model: RoadVehicleModel,
+        player: Player, definition: MountDefinition, location: Location, model: VehicleModel,
         expires: Long, board: (Player) -> MountSpawnResult,
     ) {
         remove(player.uniqueId)
@@ -63,8 +71,8 @@ internal class RoadParking(
         byOwner[player.uniqueId] = parked
         try {
             model.park(location)
-            for (target in parkingTargets(model.geometry.vehicle)) {
-                val point = model.geometry.offset(0f, .02f, target.z, location.yaw)
+            for (target in parkingTargets(model.type)) {
+                val point = model.parkingOffset(target.z, location.yaw)
                 val center = location.clone().add(point.x.toDouble(), point.y.toDouble(), point.z.toDouble())
                 check(center.world.isChunkLoaded(center.blockX shr 4, center.blockZ shr 4))
                 val control = center.world.spawn(center, Interaction::class.java) {

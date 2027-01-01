@@ -67,10 +67,10 @@ class MountModuleConfigTest : StringSpec({
         val config = bundledConfig("catalog")
         val catalog = config.catalog()
 
-        catalog.all shouldHaveSize 74
+        catalog.all shouldHaveSize 76
         catalog.all.groupingBy(MountDefinition::movement).eachCount() shouldBe
-            mapOf(MountMovement.WALKING to 49, MountMovement.FLYING to 14, MountMovement.SWIMMING to 11)
-        catalog.all.map(MountDefinition::id).toSet().size shouldBe 74
+            mapOf(MountMovement.WALKING to 49, MountMovement.FLYING to 15, MountMovement.SWIMMING to 12)
+        catalog.all.map(MountDefinition::id).toSet().size shouldBe 76
         setOf(
             "cat",
             "wolf",
@@ -118,27 +118,25 @@ class MountModuleConfigTest : StringSpec({
         catalog["dolphin"]?.movement shouldBe MountMovement.SWIMMING
         catalog["vex"]?.levels?.map(MountLevelDefinition::scaleMultiplier) shouldBe listOf(1.0, 1.0, 1.0)
         catalog.all.all { it.levels.size == 3 } shouldBe true
-        val creatures = catalog.all.filter { it.roadVehicle == null }
+        val creatures = catalog.all.filter { it.vehicle == null }
         creatures shouldHaveSize 72
         creatures.all { it.skins.size >= 7 } shouldBe true
         creatures.all { mount ->
             setOf("electric-spiral", "portal-rings", "witch-helix", "enchanted-orbit", "glow-pulse")
                 .all { mount.skin(it) != null }
         } shouldBe true
-        catalog.all.takeLast(3).map { it.id } shouldBe listOf("evoker", "ducati", "vesta")
+        catalog.all.takeLast(5).map { it.id } shouldBe listOf("evoker", "ducati", "vesta", "jet", "submarine")
     }
 
-    "road vehicles use solo fixed carriers and three grant-only levels without creature cosmetics" {
+    "personal vehicles use solo fixed carriers and three grant-only levels without creature cosmetics" {
         val config = bundledConfig("road")
         val catalog = config.catalog()
-        catalog.all.mapNotNull { it.roadVehicle } shouldBe listOf(RoadVehicle.DUCATI, RoadVehicle.VESTA)
-        catalog["pig"]!!.roadVehicle shouldBe null
-        for (vehicle in RoadVehicle.entries) {
+        catalog.all.mapNotNull { it.vehicle } shouldBe MountVehicle.entries
+        catalog["pig"]!!.vehicle shouldBe null
+        for (vehicle in MountVehicle.entries) {
             val mount = checkNotNull(catalog[vehicle.id])
-            mount.roadVehicle shouldBe vehicle
-            mount.movement shouldBe MountMovement.WALKING
+            mount.vehicle shouldBe vehicle
             mount.control shouldBe MountControl.VEHICLE
-            mount.entityType shouldBe "PIG"
             mount.passengerSeats shouldBe 0
             mount.iconMaterial shouldBe "PAPER"
             mount.glowPrice shouldBe null
@@ -150,6 +148,11 @@ class MountModuleConfigTest : StringSpec({
             mount.levels.all { it.price == null && it.scaleMultiplier == 1.0 } shouldBe true
             mount.levels.zipWithNext().all { (lower, higher) -> lower.speed < higher.speed } shouldBe true
             mount.levelPermission(3) shouldBe "arc.mounts.${vehicle.id}.3"
+        }
+        for (vehicle in RoadVehicle.entries) {
+            val mount = checkNotNull(catalog[vehicle.id])
+            mount.movement shouldBe MountMovement.WALKING
+            mount.entityType shouldBe "PIG"
             val bike = vehicle == RoadVehicle.DUCATI
             mount.appearance.scale shouldBe if (bike) 1.047482 else 0.500719
             vehicle.trunkSize shouldBe if (bike) 9 else 27
@@ -159,6 +162,39 @@ class MountModuleConfigTest : StringSpec({
         }
     }
 
+    "the jet and submarine use the matching movement, fixed carrier, payload and speeds" {
+        val catalog = bundledConfig("craft").catalog()
+        val jet = checkNotNull(catalog["jet"])
+        jet.vehicle shouldBe Craft.JET
+        jet.movement shouldBe MountMovement.FLYING
+        jet.entityType shouldBe "PIG"
+        jet.appearance.scale shouldBe 1.289208633
+        jet.rarity shouldBe MountRarity.LEGENDARY
+        jet.levels.map(MountLevelDefinition::speed) shouldBe listOf(1.38, 1.53, 1.66)
+        Craft.JET.trunkSize shouldBe 18
+
+        val sub = checkNotNull(catalog["submarine"])
+        sub.vehicle shouldBe Craft.SUBMARINE
+        sub.movement shouldBe MountMovement.SWIMMING
+        sub.entityType shouldBe "DOLPHIN"
+        sub.appearance.scale shouldBe 1.833333333
+        sub.rarity shouldBe MountRarity.EPIC
+        sub.levels.map(MountLevelDefinition::speed) shouldBe listOf(1.15, 1.49, 1.86)
+        Craft.SUBMARINE.trunkSize shouldBe 27
+
+        for (mount in listOf(jet, sub)) {
+            shouldThrow<IllegalArgumentException> { mount.copy(movement = MountMovement.WALKING) }
+            shouldThrow<IllegalArgumentException> { mount.copy(entityType = "HORSE") }
+            shouldThrow<IllegalArgumentException> { mount.copy(control = MountControl.PLAYER_FLIGHT) }
+            shouldThrow<IllegalArgumentException> { mount.copy(passengerSeats = 1) }
+            shouldThrow<IllegalArgumentException> { mount.copy(appearance = mount.appearance.copy(scale = mount.appearance.scale + 0.00002)) }
+            shouldThrow<IllegalArgumentException> { mount.copy(levels = listOf(MountLevelDefinition(1.0, 10.0))) }
+            shouldThrow<IllegalArgumentException> { mount.copy(levels = listOf(MountLevelDefinition(1.0, null, scaleMultiplier = 1.5))) }
+        }
+        shouldThrow<IllegalArgumentException> { jet.copy(vehicle = Craft.SUBMARINE) }
+        shouldThrow<IllegalArgumentException> { sub.copy(id = "jet") }
+    }
+
     "road models require an explicit matching id and reject incompatible settings" {
         fun catalogWith(road: String, option: String = ""): MountCatalog {
             val root = Files.createTempDirectory("arc-mounts-road-config-")
@@ -166,7 +202,7 @@ class MountModuleConfigTest : StringSpec({
             Files.writeString(file, "mounts:\n  ducati:\n    entity: PIG\n    levels: [{speed: 1}]\n    $road\n    $option\n")
             return MountModuleConfig(ConfigManager.ofModule(root, "mounts.yml")).catalog()
         }
-        catalogWith("")["ducati"]!!.roadVehicle shouldBe null
+        catalogWith("")["ducati"]!!.vehicle shouldBe null
         for (value in listOf("vesta", "DUCATI", "unknown", "null", "true")) {
             shouldThrow<IllegalArgumentException> { catalogWith("road-vehicle: $value") }
         }
@@ -178,6 +214,37 @@ class MountModuleConfigTest : StringSpec({
         shouldThrow<IllegalArgumentException> { bike.copy(appearance = MountAppearance(baby = true)) }
         shouldThrow<IllegalArgumentException> { bike.copy(levels = listOf(MountLevelDefinition(1.0, 10.0))) }
         shouldThrow<IllegalArgumentException> { bike.copy(levels = listOf(MountLevelDefinition(1.0, null, scaleMultiplier = 1.5))) }
+    }
+
+    "craft and road keys cannot be mixed or used to select each other’s models" {
+        fun read(model: String, option: String = ""): MountDefinition {
+            val root = Files.createTempDirectory("arc-mounts-craft-config-")
+            val file = Files.createDirectories(root.resolve("modules")).resolve("mounts.yml")
+            Files.writeString(
+                file,
+                """
+                mounts:
+                  jet:
+                    type: flying
+                    entity: PIG
+                    appearance: {scale: 1.289208633}
+                    levels: [{speed: 1}]
+                    $model
+                    $option
+                """.trimIndent(),
+            )
+            return checkNotNull(MountModuleConfig(ConfigManager.ofModule(root, "mounts.yml")).catalog()["jet"])
+        }
+        read("craft: jet").vehicle shouldBe Craft.JET
+        for (option in listOf(
+            "road-vehicle: ducati", "include-shared-skins: true", "size-tuning: []", "currency: tokens", "buy-glow: 10",
+            "skins: {}", "item-model-data: 42", "visual-entity: PIG",
+        )) {
+            shouldThrow<IllegalArgumentException> { read("craft: jet", option) }
+        }
+        for (model in listOf("craft: ducati", "road-vehicle: jet", "craft: submarine", "craft: JET", "craft: unknown", "craft: true")) {
+            shouldThrow<IllegalArgumentException> { read(model) }
+        }
     }
 
     "catalog separates the solo player-flight companion from vehicle mounts" {
@@ -202,6 +269,8 @@ class MountModuleConfigTest : StringSpec({
             mount.motion.resolve(config.motionTiming) shouldBe when (mount.id) {
                 "ducati" -> MountMotionTiming(Duration.ofMillis(800), Duration.ofMillis(350), Duration.ofMillis(350))
                 "vesta" -> MountMotionTiming(Duration.ofMillis(1150), Duration.ofMillis(450), Duration.ofMillis(500))
+                "jet" -> MountMotionTiming(Duration.ofMillis(1250), Duration.ofMillis(950), Duration.ofMillis(800))
+                "submarine" -> MountMotionTiming(Duration.ofMillis(1200), Duration.ofMillis(720), Duration.ofMillis(1150))
                 "fox", "breeze" -> agile
                 "ravager", "mega_warden", "hoglin", "creaking", "elder_guardian", "zoglin" -> heavy
                 else -> standard
@@ -302,7 +371,7 @@ class MountModuleConfigTest : StringSpec({
 
     "upgrade currencies allow simple coin purchases and premium token entitlements" {
         val catalog = bundledConfig("currencies").catalog()
-        catalog.all.filter { it.roadVehicle == null }.forEach { mount ->
+        catalog.all.filter { it.vehicle == null }.forEach { mount ->
             mount.glowCurrency shouldBe "vault"
             mount.skins.filter { it.price != null }.all { it.currency == "tokens" && checkNotNull(it.price) in 1.0..150.0 } shouldBe true
             checkNotNull(mount.sizeOptions.firstOrNull { it.id == "keychain" }).let { size ->
@@ -385,7 +454,7 @@ class MountModuleConfigTest : StringSpec({
             "star-comet" to MountTrailPattern.COMET,
             "heart-beat" to MountTrailPattern.HEART,
         )
-        catalog.all.filter { it.roadVehicle == null }.forEach { mount ->
+        catalog.all.filter { it.vehicle == null }.forEach { mount ->
             expected.forEach { (id, pattern) ->
                 val trail = checkNotNull(mount.skin(id)?.trail)
                 trail.pattern shouldBe pattern
@@ -441,7 +510,7 @@ class MountModuleConfigTest : StringSpec({
             it.id in setOf("goat", "frog", "horse", "fox", "pocket_chicken", "magma_cube", "skeleton_horse")
         }
             .all { it.abilities.highJump == null } shouldBe true
-        catalog.all.filter { it.movement == MountMovement.SWIMMING }.all { mount ->
+        catalog.all.filter { it.movement == MountMovement.SWIMMING && it.vehicle == null }.all { mount ->
             (mount.ability("water-breathing") != null || mount.abilities.passives.any { it.effect == MountAbilityEffect.WATER_BREATHING }) &&
                 mount.ability("night-vision") != null
         } shouldBe true
@@ -456,7 +525,7 @@ class MountModuleConfigTest : StringSpec({
         checkNotNull(catalog["magma_cube"]).abilities.passives.single().effect shouldBe MountAbilityEffect.FIRE_RESISTANCE
         checkNotNull(catalog["mega_warden"]).abilities.passives.map(MountPassiveAbilityDefinition::effect) shouldBe
             listOf(MountAbilityEffect.NIGHT_VISION, MountAbilityEffect.STRENGTH, MountAbilityEffect.RESISTANCE)
-        catalog.all.filter { it.roadVehicle == null }.all { it.abilities.displayNames.isNotEmpty() || it.behaviors.isNotEmpty() } shouldBe true
+        catalog.all.filter { it.vehicle == null }.all { it.abilities.displayNames.isNotEmpty() || it.behaviors.isNotEmpty() } shouldBe true
     }
 
     "authored sizes remain distinct with inertia disabled" {
@@ -518,7 +587,7 @@ class MountModuleConfigTest : StringSpec({
     "every creature receives command-only extreme sizes inside the native scale envelope" {
         val catalog = bundledConfig("extreme-sizes").catalog()
 
-        catalog.all.filter { it.roadVehicle == null }.all { mount ->
+        catalog.all.filter { it.vehicle == null }.all { mount ->
             val extremes = mount.sizeOptions.filter(MountSizeOptionDefinition::grantOnly)
             extremes.size == 2 &&
                 extremes.all { it.minimumLevel == 1 } &&

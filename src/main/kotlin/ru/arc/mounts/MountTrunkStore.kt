@@ -9,7 +9,7 @@ import java.nio.file.Path
 import java.util.UUID
 import java.util.zip.CRC32C
 
-internal data class MountTrunkKey(val owner: UUID, val type: RoadVehicle)
+internal data class MountTrunkKey(val owner: UUID, val type: MountVehicle)
 
 /**
  * One server-local checkout. Worker only, including construction. The exclusive marker is

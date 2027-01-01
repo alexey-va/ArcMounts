@@ -175,7 +175,7 @@ private fun RoadGeometry.supported(
     return true
 }
 
-private fun World.loaded(box: BoundingBox): Boolean {
+internal fun World.loaded(box: BoundingBox): Boolean {
     for (cx in (Location.locToBlock(box.minX) shr 4)..(Location.locToBlock(box.maxX) shr 4)) {
         for (cz in (Location.locToBlock(box.minZ) shr 4)..(Location.locToBlock(box.maxZ) shr 4)) {
             if (!isChunkLoaded(cx, cz)) return false

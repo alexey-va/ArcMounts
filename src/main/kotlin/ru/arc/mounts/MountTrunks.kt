@@ -97,7 +97,7 @@ internal class MountTrunks(
 
     /** Returns request admission. Opening and lid movement wait for the exclusive durable checkout. */
     fun open(player: Player, mountId: String, stillParked: () -> Boolean, lid: (Boolean) -> Unit): Boolean {
-        val type = RoadVehicle.entries.firstOrNull { it.id == mountId } ?: return false
+        val type = MountVehicle.entries.firstOrNull { it.id == mountId } ?: return false
         if (closed || !player.isOnline || player.isDead || !stillParked()) return false
         val key = MountTrunkKey(player.uniqueId, type)
         visits[key.owner]?.let { return it.player === player && it.key == key }

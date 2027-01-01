@@ -172,6 +172,21 @@ gui:
       innate-ability-line: "<#8c8c8c>Особенность: <#ffacd5><ability>"
       innate-description: "<#8c8c8c><ability-description>"
       passenger-feature-line: "<#8c8c8c>Особенность: <#ffacd5>Пассажирские места: <passengers>"
+      jet-lift: "взлёт"
+      jet-parking: "на земле"
+      submarine-lift: "всплытие"
+      submarine-parking: "в воде"
+      craft-lore:
+        - ""
+        - "<white>W<#e6fff3> газ · <white>S<#e6fff3> тормоз · <white>A/D<#e6fff3> руль"
+        - "<space><#e6fff3> <lift> · <ctrl><#e6fff3> форсаж"
+        - "<#b8b8b8>На ходу смотрите вверх/вниз."
+        - "<#e6fff3>2×<shift> — выйти"
+        - "<#b8b8b8>Стоянка <parking> · <#ffcf70>2 мин"
+        - ""
+        - "<#92bed8>Личный багажник <#e6fff3>· <slots> мест"
+        - "<#b8b8b8>На каждом сервере свой."
+        - "<#e6fff3>Открыть <rmb><#e6fff3> сзади / <shift>+<rmb>"
       road-lore:
         - ""
         - "<rmb><#e6fff3> — сесть за руль"
@@ -399,6 +414,12 @@ gui:
 
 messages:
   road-controls: "<white>W <gray>газ · <white>S <gray>назад · <white>A/D <gray>руль · <ctrl> <gray>ускорение · 2×<shift> <gray>выход"
+  jet-controls: "<white>WASD <gray>· <space> <gray>взлёт · <ctrl> <gray>форсаж · 2×<shift> <gray>выход"
+  submarine-controls: "<white>WASD <gray>· <space> <gray>всплыть · <ctrl> <gray>форсаж · 2×<shift> <gray>выход"
+  craft-blocked: "<yellow>Мало места для корпуса. Попробуйте на открытом участке."
+  trunk:
+    jet-title: "<#20252b>Сокол · на этом сервере"
+    submarine-title: "<#20252b>Наутилус · на этом сервере"
   road-parked: "<green>Стоянка 2 мин <rmb><gray> сесть <aqua>Багажник <rmb><gray> сзади / <shift>+<rmb>"
   ground-controls: "<gray>WASD — движение, <space> — прыжок, двойной <shift> — спешиться"
   native-flight-controls: "<gray>WASD — полёт по взгляду, <space> — вверх, двойной <shift> — спешиться"
@@ -4078,3 +4099,47 @@ mounts:
       - {speed: 2.8}
       - {speed: 3.9}
       - {speed: 5.2}
+  jet:
+    craft: jet
+    type: flying
+    control: vehicle
+    entity: PIG
+    passenger-seats: 0
+    item: PAPER
+    name: "Истребитель «Сокол»"
+    rarity: legendary
+    acquisition: "выдаёт администратор"
+    description:
+      - "На земле S — задний ход."
+    include-shared-skins: false
+    appearance: {scale: 1.289208633}
+    motion:
+      acceleration-time: 1250ms
+      deceleration-time: 950ms
+      turn-time: 800ms
+    levels:
+      - {speed: 1.38}
+      - {speed: 1.53}
+      - {speed: 1.66}
+  submarine:
+    craft: submarine
+    type: swimming
+    control: vehicle
+    entity: DOLPHIN
+    passenger-seats: 0
+    item: PAPER
+    name: "Подлодка «Наутилус»"
+    rarity: epic
+    acquisition: "выдаёт администратор"
+    description:
+      - "Зажмите S для заднего хода."
+    include-shared-skins: false
+    appearance: {scale: 1.833333333}
+    motion:
+      acceleration-time: 1200ms
+      deceleration-time: 720ms
+      turn-time: 1150ms
+    levels:
+      - {speed: 1.15}
+      - {speed: 1.49}
+      - {speed: 1.86}

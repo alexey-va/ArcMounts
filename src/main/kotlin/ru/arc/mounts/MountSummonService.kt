@@ -14,6 +14,7 @@ enum class MountSummonOutcome {
     ALREADY_IN_VEHICLE,
     WORLD_NOT_ALLOWED,
     WATER_REQUIRED,
+    CRAFT_BLOCKED,
     COOLDOWN,
     SPAWN_FAILED,
     TRANSFER_PENDING,
@@ -90,6 +91,8 @@ class MountSummonService(
                 MountSummonOutcome.WORLD_NOT_ALLOWED -> "world-not-allowed" to "<red>В этом мире маунты недоступны."
                 MountSummonOutcome.WATER_REQUIRED ->
                     "water-required" to "<aqua>Водного маунта можно призвать только в воде."
+                MountSummonOutcome.CRAFT_BLOCKED ->
+                    "craft-blocked" to "<yellow>Мало места для корпуса. Попробуйте на открытом участке."
                 MountSummonOutcome.COOLDOWN -> "summon-cooldown" to "<yellow>Подождите немного перед повторным призывом."
                 MountSummonOutcome.SPAWN_FAILED -> "spawn-failed" to "<red>Не удалось призвать маунта."
             }
@@ -127,6 +130,7 @@ private fun MountSpawnResult.toSummonOutcome(): MountSummonOutcome =
         MountSpawnResult.ALREADY_IN_VEHICLE -> MountSummonOutcome.ALREADY_IN_VEHICLE
         MountSpawnResult.WORLD_NOT_ALLOWED -> MountSummonOutcome.WORLD_NOT_ALLOWED
         MountSpawnResult.WATER_REQUIRED -> MountSummonOutcome.WATER_REQUIRED
+        MountSpawnResult.CRAFT_BLOCKED -> MountSummonOutcome.CRAFT_BLOCKED
         MountSpawnResult.COOLDOWN -> MountSummonOutcome.COOLDOWN
         MountSpawnResult.INVALID_ENTITY,
         MountSpawnResult.SPAWN_FAILED,

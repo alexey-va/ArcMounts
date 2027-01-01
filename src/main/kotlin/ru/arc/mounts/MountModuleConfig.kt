@@ -164,14 +164,14 @@ open class MountModuleConfig(private val config: Config) {
                 val id = rawId.lowercase(Locale.ROOT)
                 require(id == rawId) { "Mount id '$rawId' must be normalized lowercase" }
                 val root = "mounts.$id"
-                val roadVehicle = roadVehicle(root)
+                val vehicle = vehicle(root)
                 val levels = levelList(root, id)
                 val appearance = appearance("$root.appearance")
-                val skins = if (roadVehicle == null) skinList(root, id) else emptyList()
+                val skins = if (vehicle == null) skinList(root, id) else emptyList()
                 val currency = config.stringOrNull("$root.currency")?.trim() ?: "vault"
                 MountDefinition(
                     id = id,
-                    roadVehicle = roadVehicle,
+                    vehicle = vehicle,
                     movement = strictMovement(config.string("$root.type", "walking"), id),
                     entityType = config.string("$root.entity", id).trim().uppercase(Locale.ROOT),
                     passengerSeats = config.integer("$root.passenger-seats", 0),
@@ -186,7 +186,7 @@ open class MountModuleConfig(private val config: Config) {
                     abilities = abilities("$root.abilities", abilityUpgrades),
                     appearance = appearance,
                     skins = skins,
-                    sizeOptions = if (roadVehicle == null) sizeOptionList(root, id, levels, appearance, skins) else emptyList(),
+                    sizeOptions = if (vehicle == null) sizeOptionList(root, id, levels, appearance, skins) else emptyList(),
                     behaviors = behaviorList(root, id),
                     motion = motion("$root.motion"),
                     currency = currency,
@@ -198,17 +198,23 @@ open class MountModuleConfig(private val config: Config) {
         return MountCatalog(definitions)
     }
 
-    private fun roadVehicle(root: String): RoadVehicle? {
+    private fun vehicle(root: String): MountVehicle? {
         val keys = config.keys(root)
-        if ("road-vehicle" !in keys) return null
-        val model = config.stringOrNull("$root.road-vehicle")
-        val vehicle = requireNotNull(RoadVehicle.entries.find { it.id == model }) {
-            "Invalid $root.road-vehicle '$model'"
+        require("road-vehicle" !in keys || "craft" !in keys) { "$root cannot declare both road-vehicle and craft" }
+        val key = when {
+            "road-vehicle" in keys -> "road-vehicle"
+            "craft" in keys -> "craft"
+            else -> return null
+        }
+        val model = config.stringOrNull("$root.$key")
+        val models: List<MountVehicle> = if (key == "craft") Craft.entries else RoadVehicle.entries
+        val vehicle = requireNotNull(models.find { it.id == model }) {
+            "Invalid $root.$key '$model'"
         }
         val unsupported = keys.intersect(setOf("size-tuning", "skins", "currency", "buy-glow-currency", "buy-glow", "item-model-data"))
-        require(unsupported.isEmpty()) { "$root road vehicle cannot use ${unsupported.sorted()}" }
+        require(unsupported.isEmpty()) { "$root vehicle cannot use ${unsupported.sorted()}" }
         require("include-shared-skins" !in keys || config.booleanOrNull("$root.include-shared-skins") == false) {
-            "$root road vehicle cannot use shared skins"
+            "$root vehicle cannot use shared skins"
         }
         return vehicle
     }

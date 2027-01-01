@@ -225,7 +225,7 @@ private class RoadFixture(type: RoadVehicle, failPart: Int = 0) {
     private val definition = MountDefinition(
         id = type.id, movement = MountMovement.WALKING, entityType = "PIG", iconMaterial = "PAPER",
         displayName = type.id, acquisition = "Тест", description = emptyList(), rarity = MountRarity.EPIC,
-        levels = listOf(MountLevelDefinition(4.5, null)), glowPrice = null, roadVehicle = type,
+        levels = listOf(MountLevelDefinition(4.5, null)), glowPrice = null, vehicle = type,
     )
 
     init {

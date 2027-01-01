@@ -1,26 +1,18 @@
 package ru.arc.mounts
 
 import org.bukkit.Location
-import org.bukkit.Material
-import org.bukkit.NamespacedKey
 import org.bukkit.Particle
-import org.bukkit.SoundCategory
 import org.bukkit.entity.LivingEntity
 import org.bukkit.entity.Player
-import org.bukkit.inventory.ItemStack
 import org.bukkit.util.BoundingBox
 import org.bukkit.util.Transformation
-import org.bukkit.util.Vector
 import org.joml.Quaternionf
 import org.joml.Vector3f
-import ru.arc.paper.display.PacketItemDisplay
 import ru.arc.paper.display.PaperPacketDisplays
 import kotlin.math.PI
 import kotlin.math.abs
 
-internal data class RoadPart(val name: String, val x: Float, val y: Float, val z: Float) {
-    val wheel get() = name == "front" || name == "rear" || name == "wheel"
-}
+internal val VehiclePart.wheel get() = name == "front" || name == "rear" || name == "wheel"
 
 internal class RoadGeometry(val vehicle: RoadVehicle) {
     // Each ride owns its geometry. A fresh summon (including remount) starts without a turn.
@@ -35,14 +27,14 @@ internal class RoadGeometry(val vehicle: RoadVehicle) {
     val shoulder = if (bike) .14 else .4
     private val zones = if (bike) floatArrayOf(0f, .78f, -.72f) else floatArrayOf(0f, 1.49f, -1.49f)
     val parts = buildList {
-        add(RoadPart("body", 0f, 0f, 0f))
+        add(VehiclePart("body", 0f, 0f, 0f))
         if (bike) {
-            add(RoadPart("trunk", 0f, 1.015f, -.42f))
-            add(RoadPart("front", 0f, radius, .88f))
-            add(RoadPart("rear", 0f, radius, -.78f))
+            add(VehiclePart("trunk", 0f, 1.015f, -.42f))
+            add(VehiclePart("front", 0f, radius, .88f))
+            add(VehiclePart("rear", 0f, radius, -.78f))
         } else {
-            add(RoadPart("trunk", 0f, 1.174f, -1.835f))
-            for (x in listOf(-.9f, .9f)) for (z in listOf(-1.5f, 1.5f)) add(RoadPart("wheel", x, radius, z))
+            add(VehiclePart("trunk", 0f, 1.174f, -1.835f))
+            for (x in listOf(-.9f, .9f)) for (z in listOf(-1.5f, 1.5f)) add(VehiclePart("wheel", x, radius, z))
         }
     }
 
@@ -98,7 +90,7 @@ internal class RoadGeometry(val vehicle: RoadVehicle) {
     }
 
     fun transform(
-        part: RoadPart, yaw: Float, passengerY: Float, spin: Float, bank: Float, steer: Float, open: Boolean,
+        part: VehiclePart, yaw: Float, passengerY: Float, spin: Float, bank: Float, steer: Float, open: Boolean,
     ): Transformation {
         val position = offset(part.x, part.y, part.z, yaw, bank).sub(0f, passengerY, 0f)
         val frame = Quaternionf().rotationY(-yaw.radians()).rotateZ(bank)
@@ -116,17 +108,14 @@ internal class RoadGeometry(val vehicle: RoadVehicle) {
 
 private fun Float.radians() = this * (PI / 180).toFloat()
 
-/** One set of client-side parts for the ride and its parked state. Never teleport a moving part. */
 internal class RoadVehicleModel(
     displays: PaperPacketDisplays,
     carrier: LivingEntity,
     val geometry: RoadGeometry,
     carrierScale: Double,
     glow: Boolean,
-) : AutoCloseable {
-    private val handles = linkedMapOf<RoadPart, PacketItemDisplay>()
+) : VehicleModel(geometry.vehicle, .86875f * carrierScale.toFloat()) {
     // EntityTypes.PIG in 26.3 declares passengerAttachments(0.86875f), below the 0.9 block top.
-    private var passengerY = .86875f * carrierScale.toFloat()
     private var last = carrier.location
     private var spin = 0f
     private var bank = 0f
@@ -137,39 +126,15 @@ internal class RoadVehicleModel(
         private set
 
     init {
-        try {
-            val origin = last.clone().apply { yaw = 0f; pitch = 0f }
-            for (part in geometry.parts) {
-                val stack = ItemStack(Material.PAPER)
-                stack.editMeta { it.itemModel = NamespacedKey("arc", "mounts/${geometry.vehicle.id}_${part.name}") }
-                val handle = displays.spawnItem(origin, stack)
-                handles[part] = handle
-                handle.pauseWhenNotObserved = false
-                handle.interpolationDuration = 1
-                handle.isGlowing = glow
-                handle.transformation = pose(part)
-                handle.attachTo(carrier, Vector(0.0, passengerY.toDouble(), 0.0))
-            }
-        } catch (failure: Exception) {
-            close()
-            throw failure
-        }
+        attach(displays, carrier, geometry.parts, glow)
     }
 
-    fun setGlow(enabled: Boolean) = handles.values.forEach { it.isGlowing = enabled }
-
-    private fun pose(part: RoadPart, open: Boolean = false) =
+    override fun pose(part: VehiclePart, open: Boolean) =
         geometry.transform(part, drive.yaw, passengerY, spin, bank, wheelTurn, open)
 
-    fun startEngine(driver: Player) = playEngine(driver, EngineSound("start", .52f))
+    override fun parkingOffset(z: Float, yaw: Float) = geometry.offset(0f, .02f, z, yaw)
 
-    private fun playEngine(driver: Player, sound: EngineSound) {
-        // EntityBoundSoundInstance rejects the silent pig. The seated driver follows
-        // the vehicle for the full clip and is also known to the client at ignition.
-        driver.world.playSound(
-            driver, "arc:mounts_${geometry.vehicle.id}_${sound.sample}", SoundCategory.NEUTRAL, sound.volume, sound.pitch,
-        )
-    }
+    override fun startEngine(driver: Player) = playEngine(driver, EngineSound("start", .52f))
 
     fun move(driver: Player, location: Location, next: RoadDrive, input: MountInputState, tick: Long) {
         val axis = drive.forward
@@ -200,30 +165,9 @@ internal class RoadVehicleModel(
         throttling = gas
     }
 
-    fun park(location: Location) {
-        val anchor = location.clone().apply { yaw = 0f; pitch = 0f }
-        drive = RoadDrive(location.yaw)
-        passengerY = 0f
+    override fun resetParked(yaw: Float) {
+        drive = RoadDrive(yaw)
         bank = 0f
         wheelTurn = 0f
-        for ((part, handle) in handles) {
-            handle.teleport(anchor)
-            handle.detach()
-            handle.interpolationDuration = 0
-            handle.transformation = pose(part)
-        }
-    }
-
-    fun lid(open: Boolean) {
-        val part = geometry.parts.first { it.name == "trunk" }
-        handles[part]?.apply {
-            interpolationDuration = 5
-            transformation = pose(part, open)
-        }
-    }
-
-    override fun close() {
-        handles.values.forEach { it.remove() }
-        handles.clear()
     }
 }
