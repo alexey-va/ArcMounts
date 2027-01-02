@@ -85,6 +85,8 @@ data class MountLevelDefinition(
     }
 }
 
+internal const val MIN_ROAD_STEP_HUNDREDTHS = 200
+
 data class MountTuningDefinition(
     val speedPercentages: List<Int>,
     val walkingStepHeightsHundredths: List<Int>,
@@ -121,6 +123,19 @@ data class MountTuningDefinition(
             "The final mount tuning level must unlock the highest configured step height"
         }
     }
+
+    // Both the menu and the carrier resolve old, lower selections to the first
+    // available road step. Keep higher options at their configured levels.
+    private val roadTuning by lazy {
+        val minimum = MIN_ROAD_STEP_HUNDREDTHS
+        if (walkingStepHeightsHundredths.first() >= minimum) this else copy(
+            walkingStepHeightsHundredths = walkingStepHeightsHundredths.map { maxOf(minimum, it) }.distinct(),
+            walkingMaxStepHeightByLevelHundredths = walkingMaxStepHeightByLevelHundredths.map { maxOf(minimum, it) },
+        )
+    }
+
+    internal fun forMount(mount: MountDefinition): MountTuningDefinition =
+        if (mount.vehicle is RoadVehicle) roadTuning else this
 
     fun speedPercentage(selected: Int?): Int = resolveSelection(selected, speedPercentages)
 

@@ -216,10 +216,11 @@ class MountPurchaseCoordinator(
         if (!profile.unlocked || mount.movement != MountMovement.WALKING) {
             return callback(MountPurchaseResult.NotUnlocked)
         }
-        if (hundredths !in tuning.availableStepHeightsHundredths(profile.level)) {
+        val effective = tuning.forMount(mount)
+        if (hundredths !in effective.availableStepHeightsHundredths(profile.level)) {
             return callback(MountPurchaseResult.NotForSale)
         }
-        if (tuning.stepHeightHundredths(profile.level, profile.selectedStepHeightHundredths) == hundredths) {
+        if (effective.stepHeightHundredths(profile.level, profile.selectedStepHeightHundredths) == hundredths) {
             return callback(MountPurchaseResult.AlreadyOwned)
         }
         runSetting(subject.uniqueId, callback) {

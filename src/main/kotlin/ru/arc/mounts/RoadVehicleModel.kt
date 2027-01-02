@@ -28,6 +28,10 @@ internal class RoadGeometry(val vehicle: RoadVehicle) {
     // Include the handlebars and mirrors only when looking for room to bend.
     // The existing chassis still determines which tight roads can be driven.
     val shoulder = if (bike) .14 else .4
+    var stepHeight = MIN_ROAD_STEP_HUNDREDTHS / 100.0
+    var checkStepSeat = false
+    private var held = MotionVector.ZERO
+    private val riderHeight = if (bike) 2.15 else 1.74
     private val zones = if (bike) floatArrayOf(0f, .78f, -.72f) else floatArrayOf(0f, 1.49f, -1.49f)
     val parts = buildList {
         add(VehiclePart("body", 0f, 0f, 0f))
@@ -67,7 +71,7 @@ internal class RoadGeometry(val vehicle: RoadVehicle) {
         val x = at.x + point.x
         val y = at.y
         val zWorld = at.z + point.z
-        val height = if (z == 0f) (if (bike) 2.15 else 1.74) else 1.14
+        val height = if (z == 0f) riderHeight else 1.14
         return BoundingBox(x - clearance, y + 1.01, zWorld - clearance, x + clearance, y + height, zWorld + clearance)
     }
 
@@ -97,8 +101,7 @@ internal class RoadGeometry(val vehicle: RoadVehicle) {
         }
     }
 
-    // The carrier is deliberately narrow to set the seat height. Check both ends of the vehicle
-    // as well, leaving the bottom block to Paper's own step and slab handling.
+    // At rest keep both ends clear. Only a moving carrier can climb a riser.
     fun fits(at: Location, yaw: Float): Boolean {
         val space = VehicleClearance(at.world)
         return zones.all { space.clear(bounds(at, yaw, it)) }
@@ -107,7 +110,10 @@ internal class RoadGeometry(val vehicle: RoadVehicle) {
     fun fitsSweep(
         from: Location, yaw: Float, to: Location, straight: Float, turn: Float = straight, preview: Double = 0.0,
     ): Boolean {
-        val space = VehicleClearance(from.world)
+        val world = from.world
+        val space = VehicleClearance(world)
+        var rise = 0.0
+        var touching = false
         for (z in zones) {
             // Rotation takes effect before Paper integrates the impending velocity.
             val box = bounds(from, yaw, z).union(bounds(to, straight, z))
@@ -116,21 +122,102 @@ internal class RoadGeometry(val vehicle: RoadVehicle) {
             if (preview != 0.0 && z == leadingZone(preview)) {
                 box.union(bounds(to, straight, z + preview.toFloat())).expand(shoulder, 0.0, shoulder)
             }
-            if (!space.inside(box)) return false
-            if (from.world.clearRoadBox(box)) continue
-            if (preview != 0.0 || turn != straight || from.x == to.x || from.z == to.z) return false
-            // The enclosing box includes two empty corners on a diagonal. Keep
-            // the in-place rotation check, then narrow only the rejected sweep.
-            val rotated = bounds(from, turn, z)
-            if (turn != yaw && !from.world.clearRoadBox(bounds(from, yaw, z).union(rotated))) return false
-            if (!from.world.clearRoadPath(rotated, to.x - from.x, to.z - from.z)) return false
+            if (!space.inside(box) || !world.loaded(box)) return false
+            if (!world.hasCollisionsIn(box)) continue
+            if (preview == 0.0 && turn == straight && from.x != to.x && from.z != to.z) {
+                // Rule out the two empty corners of a diagonal before measuring a real contact.
+                val rotated = bounds(from, turn, z)
+                if ((turn == yaw || world.clearRoadBox(bounds(from, yaw, z).union(rotated))) &&
+                    world.clearRoadPath(rotated, to.x - from.x, to.z - from.z)) continue
+            }
+            val lift = world.roadStep(box, from.y, stepHeight, riderHeight) ?: return false
+            rise = maxOf(rise, lift)
+            touching = touching || world.hasCollisionsIn(bounds(from, yaw, z))
         }
-        return stepClear(from, to, turn)
+        if (rise == 0.0) return stepClear(from, to, turn)
+        // The long preview can include both sides of an alley and a distant
+        // riser. Only a step in the immediate path may admit the actual body.
+        if (preview != 0.0) return fitsSweep(from, yaw, to, straight, turn)
+        val travel = MotionVector(to.x - from.x, 0.0, to.z - from.z)
+        val distance = travel.horizontalLength
+        if (distance < .000001) return false
+        val axis = travel * (1.0 / distance)
+        val reach = if (bike) 1.4 else 3.1
+        val onPath = approach(from, axis, distance + reach, space)
+        if (!onPath && !(touching && space.path(seatBox(from), travel) && approach(from, axis * -1.0, reach, space))) return false
+
+        // Support is required at the actual end of this tick too, even when
+        // the next sample ahead has already reached the far side of a gap.
+        val end = seatBox(to)
+        if (!space.inside(end) || !world.loaded(end) ||
+            !world.hasCollisionsIn(end.resize(end.minX, to.y - .06, end.minZ, end.maxX, to.y + .01, end.maxZ))) return false
+        // Paper raises the seat before moving across the top. Check the
+        // ceiling above the driver's starting position and the full landing.
+        val seat = seatBox(from)
+        val head = from.y + riderHeight
+        if (!space.clear(seat.resize(seat.minX, head, seat.minZ, seat.maxX, head + rise, seat.maxZ))) return false
+        if (!bike) checkStepSeat = true
+        return zones.all { z ->
+            val top = bounds(to, turn, z).union(bounds(from, turn, z))
+            space.clear(top.resize(top.minX, from.y + rise, top.minZ, top.maxX, top.maxY + rise, top.maxZ))
+        }
     }
 
     val carrierRadius = if (bike) .472 else .226
 
-    // Paper can raise the carrier a full block AFTER this tick's velocity is applied.
+    /** The broad bumper can cover a low block beside a branch. Check that the
+     * narrow native carrier will meet a solid riser on the same supported path. */
+    private fun approach(at: Location, axis: MotionVector, reach: Double, space: VehicleClearance): Boolean {
+        val r = carrierRadius - .001
+        val probe = seatBox(at)
+        val y = at.y
+        val stride = minOf(.5, 2 * r)
+        var distance = 0.0
+        while (distance < reach) {
+            distance = minOf(distance + stride, reach)
+            val x = at.x + axis.x * distance
+            val z = at.z + axis.z * distance
+            probe.resize(x - r, y + 1.01, z - r, x + r, y + 1.02, z + r)
+            if (!space.inside(probe) || !at.world.loaded(probe)) return false
+            if (at.world.hasCollisionsIn(probe)) return at.world.roadStep(probe, y, stepHeight, riderHeight) != null
+            if (!at.world.hasCollisionsIn(probe.resize(x - .04, y - .56, z - .04, x + .04, y, z + .04))) return false
+        }
+        return false
+    }
+
+    // The Vesta seat is .45 wide but the rider is .60 wide. At low speed
+    // the rider may touch a riser one tick before Paper would lift the seat.
+    // Stop at the last clear point. Only spend the unused part of the move
+    // if the driver keeps pushing that way and the full new sweep still fits.
+    fun protectSeat(at: Location, yaw: Float, motion: RoadMotion, pushing: Boolean): RoadMotion {
+        val remaining = held
+        held = MotionVector.ZERO
+        if (!checkStepSeat || motion.velocity == MotionVector.ZERO) return motion
+        var delta = motion.velocity
+        if (pushing && remaining.dot(delta) > .98 * remaining.horizontalLength * delta.horizontalLength) {
+            val extended = delta + remaining
+            if (fitsSweep(at, yaw, at.clone().add(extended.x, 0.0, extended.z), motion.drive.yaw)) delta = extended
+        }
+        val probe = seatBox(at)
+        fun clear(fraction: Double, radius: Double, bottom: Double, top: Double): Boolean {
+            val x = at.x + delta.x * fraction
+            val z = at.z + delta.z * fraction
+            return at.world.clearRoadBox(probe.resize(x - radius, at.y + bottom, z - radius, x + radius, at.y + top, z + radius))
+        }
+        if (clear(1.0, .301, 1.01, riderHeight) || !clear(1.0, carrierRadius - .001, .01, .4)) {
+            return if (delta == motion.velocity) motion else motion.copy(velocity = delta)
+        }
+        var lo = 0.0
+        var hi = 1.0
+        repeat(8) {
+            val mid = (lo + hi) * .5
+            if (clear(mid, .301, 1.01, riderHeight)) lo = mid else hi = mid
+        }
+        if (pushing) held = delta * minOf(1.0 - lo, .16 / delta.horizontalLength)
+        return motion.copy(velocity = delta * lo)
+    }
+
+    // Paper steps the carrier AFTER this tick's horizontal velocity is applied.
     // Probe the carrier and the leading wheel. If there is no headroom on the step,
     // start the turn before the wheel sinks into the side of the block.
     private fun stepClear(from: Location, to: Location, yaw: Float): Boolean {

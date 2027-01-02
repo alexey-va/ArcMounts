@@ -188,7 +188,7 @@ class MountCommand(
                 settings =
                     MountRuntimeSettings(
                         speed = configuredLevel.speed,
-                        walkingStepHeight = config().tuning.stepHeight(level, null),
+                        walkingStepHeight = config().tuning.forMount(mount).stepHeight(level, null),
                         handlingMultiplier = configuredLevel.handlingMultiplier,
                         sprintMultiplier = configuredLevel.sprintMultiplier,
                         scaleMultiplier = configuredLevel.scaleMultiplier,

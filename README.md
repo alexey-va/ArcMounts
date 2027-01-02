@@ -6,7 +6,7 @@ providers; this plugin consumes those services and owns mount gameplay.
 
 The two immutable Maven coordinates have independent versions:
 
-- Runtime plugin: `ru.ruscrafting:ArcMounts:0.1.33`
+- Runtime plugin: `ru.ruscrafting:ArcMounts:0.1.34`
 - Java API: `ru.ruscrafting.arc:arc-mounts-api:0.1.1`
 
 ARC shades the API at runtime. Add-ons compile against the API and must not
@@ -76,9 +76,16 @@ and overlaps the next one by four ticks. Publish the pack before activation.
 ### Road vehicles
 
 W accelerates, S brakes and reverses, A/D steer, sprint boosts speed and the
-mouse controls the camera. Before the carrier climbs a step the vehicle
-checks clearance under branches. If a drop leaves a wheel caught on a curb,
+mouse controls the camera. Hold W to drive up a clear two-block ledge
+from rest on the Ducati or in the Vesta. Old 1.10 and 1.50 selections
+resolve to 2.00 without rewriting the rider’s profile. The bundled level 3
+settings also offer 3 and 4 blocks. Other mounts keep their own step heights.
+
+The rider needs headroom on the way up and on the landing. The carrier
+uses its native step height. If a drop leaves a wheel caught on a curb,
 the vehicle eases onto a clear patch at the same height, up to 1.5 blocks away.
+When parking against a step, the longer Vesta can also roll up to 3 blocks
+along its own axis on continuous level ground to leave room for reboarding.
 The assist needs solid ground and room for the body to turn. In a dead end,
 reverse with S.
 

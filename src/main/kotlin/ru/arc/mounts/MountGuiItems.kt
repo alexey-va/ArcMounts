@@ -164,7 +164,7 @@ internal class MountGuiItems(
                         }
                     }
                     if (profile.unlocked) {
-                        val tuning = configProvider().tuning
+                        val tuning = configProvider().tuning.forMount(mount)
                         val stats =
                             copyLines(
                                 "detail.mount-stats-core-lore",
@@ -417,7 +417,7 @@ internal class MountGuiItems(
             return button(copy("settings.level-locked-name", "<#969696>Повышение недоступно"), listOf(reason))
         }
 
-        val tuning = configProvider().tuning
+        val tuning = configProvider().tuning.forMount(mount)
         fun speed(at: Int) = formatSpeed(tuning.speed(mount.speed(at), profile.selectedSpeedPercentage))
         fun step(at: Int) = formatHeight(tuning.maximumStepHeightHundredths(at) / 100.0)
         if (level == mount.maxLevel) {
@@ -487,11 +487,12 @@ internal class MountGuiItems(
                 add(copy("progression.level-sprint", "<#8c8c8c>Форсаж: <#e6fff3>×<sprint>", "sprint" to formatMultiplier(level.sprintMultiplier)))
             }
             if (mount.movement == MountMovement.WALKING) {
+                val tuning = configProvider().tuning.forMount(mount)
                 add(
                     copy(
                         "progression.level-step",
                         "<#8c8c8c>Подъём: <#e6fff3><step> блока",
-                        "step" to formatHeight(configProvider().tuning.maximumStepHeightHundredths(levelNumber) / 100.0),
+                        "step" to formatHeight(tuning.maximumStepHeightHundredths(levelNumber) / 100.0),
                     ),
                 )
             }

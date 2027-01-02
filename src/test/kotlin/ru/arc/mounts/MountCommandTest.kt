@@ -199,7 +199,7 @@ class MountCommandTest : StringSpec({
         every { fixture.ownership.profile(match { it.uniqueId == fixture.playerId }, bike) } returns profile
         val level = bike.level(2)
         val trial = MountRuntimeSettings(
-            level.speed, 1.1, level.handlingMultiplier, level.sprintMultiplier, level.scaleMultiplier,
+            level.speed, 2.0, level.handlingMultiplier, level.sprintMultiplier, level.scaleMultiplier,
             null, false, emptyList(), steerByLook = true,
         )
         every { fixture.sessions.spawn(fixture.player, bike, trial, 43_200_000L) } returns MountSpawnResult.SUCCESS
@@ -208,7 +208,8 @@ class MountCommandTest : StringSpec({
         verify(exactly = 1) { fixture.sessions.spawn(fixture.player, bike, trial, 43_200_000L) }
         verify(exactly = 0) { fixture.ownership.grantLevel(any(), any(), any()) }
 
-        every { fixture.ownership.profile(any(), bike) } returns profile.copy(level = 3, steerByLook = false)
+        every { fixture.ownership.profile(any(), bike) } returns
+            profile.copy(level = 3, steerByLook = false, selectedStepHeightHundredths = 400)
         trial.withVehicleSteering(fixture.player, bike, fixture.ownership) shouldBe trial.copy(steerByLook = false)
         every { fixture.player.hasPermission("arc.mounts.use") } returns false
         fixture.command.onCommand(fixture.player, fixture.bukkitCommand, "mount", args)

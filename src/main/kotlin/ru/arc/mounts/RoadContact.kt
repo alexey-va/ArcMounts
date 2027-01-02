@@ -26,6 +26,7 @@ internal class RoadTurn(val tangent: MotionVector, val normal: MotionVector) {
 internal fun RoadGeometry.constrainRoadMotion(
     at: Location, current: RoadDrive, desired: RoadDrive, input: MountInputState, landed: Boolean = false,
 ): RoadMotion {
+    checkStepSeat = false
     val pending = rollOut
     rollOut = null
     if (pending != null && pending.world === at.world && abs(pending.y - at.y) < .01) {
@@ -33,7 +34,8 @@ internal fun RoadGeometry.constrainRoadMotion(
     }
     val checkCurb = landed || input.forwardAxis != 0.0 && retryTicks == 0
     val motion = planRoadMotion(at, current, desired, input)
-    if (!checkCurb || motion.velocity != MotionVector.ZERO) return motion
+    val travel = protectSeat(at, current.yaw, motion, input.forwardAxis * desired.speed > 0.0)
+    if (!checkCurb || motion.velocity != MotionVector.ZERO) return travel
     // On landing, a wheel can already overlap a high curb. Every swept box
     // then includes that contact, even while reversing. Ease the rider out
     // on the same level with the same clearance checks as reboarding.

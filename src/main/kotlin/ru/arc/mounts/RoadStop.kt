@@ -25,20 +25,27 @@ internal fun RoadGeometry.boardingSpot(at: Location, visible: (Location) -> Bool
     if (!world.clearRoadBox(body)) return null
     val axis = RoadDrive(at.yaw).forward
     val side = MotionVector(axis.z, 0.0, -axis.x)
-    val exits = listOf(axis * -1.0, side, side * -1.0, axis)
-    for (halfSteps in 1..3) {
-        for (direction in exits) {
+    val along = listOf(axis * -1.0, axis)
+    val exits = listOf(along.first(), side, side * -1.0, axis)
+    // At a two-block step the Vesta's tail can project 2.67 blocks past
+    // the carrier. Allow the car to roll straight back onto the same road.
+    val maxHalfSteps = if (bike) 3 else 6
+    for (halfSteps in 1..maxHalfSteps) {
+        val longExit = halfSteps > 3
+        for (direction in if (longExit) along else exits) {
             val delta = direction * (halfSteps * .5)
             val exit = at.clone().add(delta.x, 0.0, delta.z)
             if (!world.worldBorder.isInside(exit) || !world.clearRoadPath(body, delta.x, delta.z)) continue
             if ((1 until halfSteps).any { n ->
                 val x = at.x + direction.x * n * .5
                 val z = at.z + direction.z * n * .5
-                !world.hasCollisionsIn(BoundingBox(x - .1, at.y - 1.06, z - .1, x + .1, at.y, z + .1))
+                val depth = if (longExit) .06 else 1.06
+                !world.hasCollisionsIn(BoundingBox(x - .1, at.y - depth, z - .1, x + .1, at.y, z + .1))
             }) continue
             val space = body.clone().shift(delta.x, 0.0, delta.z)
             // A recess under a slab is allowed only if the entire descent is clear.
-            for (drop in 0..2) {
+            val maxDrop = if (longExit) 0 else 2
+            for (drop in 0..maxDrop) {
                 val point = exit.clone().subtract(0.0, .5 * drop, 0.0)
                 if (drop > 0 && !world.clearRoadBox(space.clone().expandDirectional(0.0, -.5 * drop, 0.0))) break
                 val foot = BoundingBox(point.x - .1, point.y - .06, point.z - .1, point.x + .1, point.y, point.z + .1)

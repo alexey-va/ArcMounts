@@ -241,6 +241,27 @@ class MountPurchaseCoordinatorTest : StringSpec({
         fixture.wallet.withdrawals shouldBe 0
     }
 
+    "old road step clicks cannot lower the minimum or unlock a higher level" {
+        val mount = checkNotNull(bundledMountCatalog()["vesta"])
+        val fixture = PurchaseFixture(mount).also { it.ownership.level = 1 }
+        val tuning = MountTuningDefinition(listOf(100), listOf(110, 150, 200, 300, 400), listOf(110, 200, 400))
+        fun select(height: Int): MountPurchaseResult? {
+            var result: MountPurchaseResult? = null
+            fixture.coordinator.setStepHeightTuning(fixture.subject(), mount, tuning, height) { result = it }
+            return result
+        }
+        select(150) shouldBe MountPurchaseResult.NotForSale
+        select(200) shouldBe MountPurchaseResult.AlreadyOwned
+        select(300) shouldBe MountPurchaseResult.NotForSale
+        fixture.ownership.level = 3
+        select(110) shouldBe MountPurchaseResult.NotForSale
+        select(300) shouldBe MountPurchaseResult.Success
+        fixture.ownership.selectedStepHeightHundredths shouldBe 300
+        select(200) shouldBe MountPurchaseResult.Success
+        fixture.ownership.selectedStepHeightHundredths shouldBe 200
+        fixture.wallet.withdrawals shouldBe 0
+    }
+
     "authored size tuning respects its level gate and remains free" {
         val mount =
             testMount().copy(

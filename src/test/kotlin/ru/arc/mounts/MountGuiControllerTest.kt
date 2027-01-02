@@ -584,7 +584,7 @@ class MountGuiControllerTest : TestBase() {
                 plainName(button) shouldBe "Управление клавишами"
                 checkNotNull(button.itemMeta.lore()).flatMap(::controlKeys) shouldBe listOf("arc.ui.control.lmb")
                 val occupied = listOf(1, 2, 4, 11, 12, 13, 14, 15) +
-                    if (road) listOf(20, 21, 22, 23, 24, 29, 31) else listOf(20, 22)
+                    if (road) listOf(20, 22, 24, 29, 31) else listOf(20, 22)
                 (0 until inventory.size).filter { inventory.getItem(it) != null } shouldBe occupied + toggle
                 controller.onClick(clickEvent(player.openInventory, toggle))
                 verify(exactly = 1) { purchases.setSteerByLook(any(), checkNotNull(catalog[vehicle.id]), true, any()) }
@@ -598,6 +598,51 @@ class MountGuiControllerTest : TestBase() {
             plainName(inventory.getItem(toggle)) shouldBe "Корпус: скрывается"
             controller.onClick(clickEvent(player.openInventory, toggle))
             verify(exactly = 1) { purchases.setRiderViewAutoHide(any(), pig, false, any()) }
+        } finally {
+            controller.shutdown()
+        }
+    }
+
+    @Test
+    fun `road steps replace old selections and bind only the displayed unlocked heights`() {
+        val config = MountModuleConfig.load(dataPath)
+        val car = checkNotNull(config.catalog()["vesta"])
+        val catalog = MountCatalog(listOf(car))
+        var profile = MountProfile(2, false, false, selectedStepHeightHundredths = 150)
+        val ownership = mockk<MountOwnership> {
+            every { profile(any(), car) } answers { profile }
+            every { favoriteMountId(any()) } returns null
+        }
+        val purchases = mockk<MountPurchaseCoordinator>(relaxed = true)
+        every { purchases.setStepHeightTuning(any(), car, any(), any(), any()) } answers {
+            profile = profile.copy(selectedStepHeightHundredths = arg(3))
+            lastArg<(MountPurchaseResult) -> Unit>()(MountPurchaseResult.Success)
+        }
+        val controller = mountGuiController({ config }, { catalog }, ownership, mockk(relaxed = true), purchases, mockk(relaxed = true))
+        val player = server.addPlayer("StepRider")
+        player.addAttachment(plugin, "arc.mounts.use", true)
+        fun button(slot: Int) = checkNotNull(player.openInventory.topInventory.getItem(slot))
+        fun click(slot: Int) = controller.onClick(clickEvent(player.openInventory, slot))
+        controller.start()
+        try {
+            controller.openDetail(player, car.id)
+            val slots = listOf(20, 22, 24)
+            slots.map { plainName(button(it)) } shouldBe listOf("Подъём: 2.00 блока", "Подъём: 3.00 блока", "Подъём: 4.00 блока")
+            slots.map { button(it).itemMeta.enchantmentGlintOverride } shouldBe listOf(true, false, false)
+            for (slot in slots) checkNotNull(button(slot).itemMeta.lore()).flatMap(::controlKeys) shouldBe emptyList()
+            for (slot in 20..24) click(slot)
+            profile = profile.copy(level = 3)
+            controller.openDetail(player, car.id)
+            for (slot in listOf(20, 21, 23)) click(slot)
+            verify(exactly = 0) { purchases.setStepHeightTuning(any(), any(), any(), any(), any()) }
+            for ((slot, height) in listOf(22 to 300, 24 to 400, 20 to 200)) {
+                checkNotNull(button(slot).itemMeta.lore()).flatMap(::controlKeys) shouldBe listOf("arc.ui.control.lmb")
+                click(slot)
+                profile.selectedStepHeightHundredths shouldBe height
+                slots.filter { button(it).itemMeta.enchantmentGlintOverride } shouldBe listOf(slot)
+                click(slot)
+            }
+            verify(exactly = 3) { purchases.setStepHeightTuning(any(), car, any(), any(), any()) }
         } finally {
             controller.shutdown()
         }

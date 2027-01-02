@@ -163,6 +163,28 @@ class MountModuleConfigTest : StringSpec({
         }
     }
 
+    "road summons start at two blocks without changing ordinary mounts or higher selections" {
+        val config = bundledConfig("road-step")
+        val catalog = config.catalog()
+        fun step(id: String, level: Int, selected: Int? = null) =
+            runtimeSettings(config, checkNotNull(catalog[id]), MountProfile(
+                level, false, false, selectedStepHeightHundredths = selected,
+            )).walkingStepHeight
+
+        for (vehicle in RoadVehicle.entries) {
+            for (level in 1..3) {
+                step(vehicle.id, level) shouldBe 2.0
+                step(vehicle.id, level, 110) shouldBe 2.0
+                step(vehicle.id, level, 150) shouldBe 2.0
+            }
+            step(vehicle.id, 1, 400) shouldBe 2.0
+            step(vehicle.id, 3, 300) shouldBe 3.0
+            step(vehicle.id, 3, 400) shouldBe 4.0
+        }
+        step("pig", 1) shouldBe 1.1
+        step("pig", 2, 150) shouldBe 1.5
+    }
+
     "the jet and submarine use the matching movement, fixed carrier, payload and speeds" {
         val config = bundledConfig("craft")
         config.maximumSpeedBlocksPerTick shouldBe 1.05

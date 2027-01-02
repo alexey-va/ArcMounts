@@ -207,6 +207,33 @@ class MountGuiItemsCurrencyTest : TestBase() {
     }
 
     @Test
+    fun `road cards show the effective step and level limit without changing other mounts`() {
+        val config = bundledMountConfigForCurrency()
+        val catalog = config.catalog()
+        val items = MountGuiItems({ config }, mockk(relaxed = true))
+        val owner = MountProfile(1, false, false)
+        for (road in RoadVehicle.entries) {
+            val mount = checkNotNull(catalog[road.id])
+            for (saved in listOf(null, 110, 150)) {
+                val profile = owner.copy(selectedStepHeightHundredths = saved)
+                items.mountIcon(mount, profile, detailed = true).plainLore().filter { "Подъём" in it } shouldBe
+                    listOf("Подъём: 2.00 блока")
+            }
+            val max = owner.copy(level = 3, selectedStepHeightHundredths = 300)
+            items.mountIcon(mount, max, detailed = true).plainLore().contains("Подъём: 3.00 блока") shouldBe true
+            items.levelsItem(mount, max, purchaseAvailable = false).plainLore().last() shouldBe "Макс. подъём: 4.00 блока"
+            (1..3).map { level ->
+                items.levelCardItem(mount, owner.copy(level = 0), level).plainLore().single { "Подъём" in it }
+            } shouldBe listOf("Подъём: 2.00 блока", "Подъём: 2.00 блока", "Подъём: 4.00 блока")
+        }
+        val pig = checkNotNull(catalog["pig"])
+        items.mountIcon(pig, owner, detailed = true).plainLore().contains("Подъём: 1.10 блока") shouldBe true
+        for (craft in Craft.entries) {
+            items.mountIcon(checkNotNull(catalog[craft.id]), owner, detailed = true).plainLore().none { "Подъём" in it } shouldBe true
+        }
+    }
+
+    @Test
     fun `the open eye shows active look steering and the hint offers the opposite mode`() {
         val config = MountModuleConfig(TestConfig(mapOf(
             "gui.items.view.material" to "GLASS", "gui.items.view.customModelData" to 51843,

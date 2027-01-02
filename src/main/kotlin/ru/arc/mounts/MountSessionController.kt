@@ -944,6 +944,7 @@ class MountSessionController internal constructor(
             lookYaw = if (session.settings.steerByLook) player.location.yaw else null,
         )
         val here = entity.location
+        road.geometry.stepHeight = session.settings.walkingStepHeight
         val (next, speed) = road.geometry.constrainRoadMotion(
             here, road.drive, desired, session.input, landed = road.descendedTo(here) && entity.isOnGround,
         )

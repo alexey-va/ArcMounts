@@ -326,7 +326,7 @@ class MountGuiController(
         val mount = catalogProvider()[mountId] ?: return openList(player)
         val profile = ownership.profile(subject(player), mount)
         if (!profile.unlocked && !subject(player).canTuneSteering(mount, profile)) return openList(player)
-        val tuning = config.tuning
+        val tuning = config.tuning.forMount(mount)
         val showStep = profile.unlocked && mount.movement == MountMovement.WALKING
         val showSize = profile.unlocked && mount.sizeOptions.size > 1
         val showAbilities = profile.unlocked && mount.abilities.upgrades.isNotEmpty()
@@ -705,7 +705,7 @@ class MountGuiController(
         }
         if (holder.steeringOnly) return
         if (!profile.unlocked) return reopenHolder(player, holder.parent)
-        val tuning = configProvider().tuning
+        val tuning = configProvider().tuning.forMount(mount)
         when (slot) {
             layout.slot("favorite").index -> if (summons.favoriteMountId(player.uniqueId) != mount.id) selectFavorite(player, mount, holder)
             layout.slot("summon").index -> summon(player, mount)
@@ -974,11 +974,12 @@ class MountGuiController(
                             ),
                         )
                         if (mount.movement == MountMovement.WALKING) {
+                            val tuning = configProvider().tuning.forMount(mount)
                             add(
                                 copy(
                                     "confirm.maximum-step",
                                     "<#8c8c8c>Максимальный подъём: <#e6fff3><step> блока",
-                                    "step" to formatHeight(configProvider().tuning.maximumStepHeightHundredths(action.level) / 100.0),
+                                    "step" to formatHeight(tuning.maximumStepHeightHundredths(action.level) / 100.0),
                                 ),
                             )
                         }

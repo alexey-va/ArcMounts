@@ -260,7 +260,20 @@ class RoadContactTest : StringSpec({
         }
     }
 
-    "a wheel caught under the trapdoor on the stair curb can roll back onto the road" {
+    "a stopped Ducati can now take the uncovered spawn curb in either gear" {
+        for (reverse in listOf(false, true)) {
+            val yaw = if (reverse) -90f else 90f
+            val track = ContactTrack(RoadVehicle.DUCATI, RoadDrive(yaw))
+            track.at.x = .47136688232422
+            track.at.z = .267495009582074
+            track.block(-1.0, 0.0, -2.0, 7.0, 0.0, 1.0)
+            track.block(-1.0, 0.0, -2.0, 7.0, 1.0, 1.1875)
+            val drive = RoadDrive(yaw, if (reverse) -.15 else .25)
+            track.motion(drive).velocity shouldBe drive.forward * drive.speed
+        }
+    }
+
+    "a wheel caught on the trapdoor rolls back onto the road when a canopy blocks the climb" {
         for (yaw in listOf(90f, -90f, 15f, -15f, 161.84238f, -135f, 135f)) {
             for (reverse in listOf(false, true)) {
                 val track = ContactTrack(RoadVehicle.DUCATI, RoadDrive(yaw))
@@ -268,6 +281,7 @@ class RoadContactTest : StringSpec({
                 track.at.z = .267495009582074
                 track.block(-1.0, 0.0, -2.0, 7.0, 0.0, 1.0)
                 track.block(-1.0, 0.0, -2.0, 7.0, 1.0, 1.1875)
+                track.block(-1.0, 0.0, -2.0, 7.0, 2.5, 3.5)
                 val input = MountInputState(forward = !reverse, backward = reverse)
                 var moved = false
                 repeat(24) {
@@ -313,10 +327,170 @@ class RoadContactTest : StringSpec({
             val track = ContactTrack(RoadVehicle.DUCATI, RoadDrive(90f))
             track.at.x = .47136688232422
             track.block(-1.0, 0.0, -10.0, 10.0, 0.0, 1.1875)
+            track.block(-1.0, 0.0, -10.0, 10.0, 2.5, 3.5)
             if (drop) track.road(0.0, .98) else track.block(1.0, 1.40, -10.0, 10.0, 0.0, 3.0)
             repeat(18) {
                 track.step(MountInputState(forward = true), 1.44, wedged = true)
                 (track.at.x in .47136..0.55) shouldBe true
+            }
+        }
+    }
+
+    "both drivers take a clear two-block step instead of turning along it" {
+        for (type in RoadVehicle.entries) for (yaw in listOf(0f, 180f)) {
+            val drive = RoadDrive(yaw, if (yaw == 0f) .8 else -.32)
+            val track = ContactTrack(type, drive)
+            track.frontWall(top = 66.0)
+            val ascent = track.motion(drive)
+            withClue("$type $yaw: $ascent") {
+                ascent.drive shouldBe drive
+                ascent.velocity shouldBe drive.forward * drive.speed
+            }
+        }
+    }
+
+    "a low roof, hanging obstruction and wall just taller than two blocks are not steps" {
+        for (type in RoadVehicle.entries) for (obstacle in listOf("roof", "overhang", "wall")) {
+            val drive = RoadDrive(0f, .8)
+            val track = ContactTrack(type, drive)
+            val near = track.nose + .001
+            when (obstacle) {
+                "roof" -> {
+                    track.frontWall(top = 66.0)
+                    track.block(-8.0, 8.0, near, 8.0, 3.0, 4.0)
+                }
+                "overhang" -> track.block(-8.0, 8.0, near, 8.0, 1.0, 2.0)
+                "wall" -> track.frontWall(top = 66.0625)
+            }
+            withClue("$type $obstacle") {
+                (track.motion(drive).velocity.z < .01) shouldBe true
+            }
+        }
+    }
+
+    "Vesta does not stop with the driver inside a step before the seat can climb it" {
+        for (reverse in listOf(true, false)) for (keepGoing in listOf(true, false)) {
+            val drive = if (reverse) RoadDrive(180f, -.1109) else RoadDrive(0f, .1109)
+            val track = ContactTrack(RoadVehicle.VESTA, drive)
+            track.at.z = 19.65665
+            track.block(-8.0, 8.0, 20.0, 28.0, .0, 2.0)
+            val first = track.motion(drive)
+            track.at.z += first.velocity.z
+            (track.at.z in 19.65665..19.699) shouldBe true
+            val next = track.motion(if (keepGoing) drive else RoadDrive(drive.yaw))
+            if (keepGoing) {
+                (track.at.z + next.velocity.z > 19.775) shouldBe true
+                first.velocity.z + next.velocity.z shouldBe (.2218 plusOrMinus .0001)
+            } else next.velocity shouldBe MotionVector.ZERO
+        }
+    }
+
+    "a Vesta bumper cannot turn side walls, a suspended block or a gap into a step" {
+        for (case in listOf("corridor", "overhang", "gap")) {
+            val track = ContactTrack(RoadVehicle.VESTA, RoadDrive(0f, .8))
+            track.at.x = .5
+            when (case) {
+                "corridor" -> {
+                    track.block(-4.0, 0.0, track.nose + .01, 12.0, .0, 2.0)
+                    track.block(1.0, 4.0, track.nose + .01, 12.0, .0, 2.0)
+                }
+                "overhang" -> {
+                    track.at.z = -.5
+                    track.block(-1.0, 0.0, .0, 5.0, .0, 1.0)
+                    track.block(.0, 1.0, .0, 5.0, 1.0, 2.0)
+                }
+                "gap" -> {
+                    track.at.z = -1.2
+                    track.floorEnds(-1.0)
+                    track.block(-5.0, 5.0, .0, 5.0, .0, 2.0)
+                }
+            }
+            withClue(case) { track.straightClear() shouldBe false }
+        }
+    }
+
+    "a distant step at the end of a narrow alley does not make the entrance driveable" {
+        val drive = RoadDrive(0f, .8)
+        val track = ContactTrack(RoadVehicle.VESTA, drive)
+        track.at.x = .5
+        track.at.z = .03
+        track.block(-4.0, 0.0, 3.0, 9.0, .0, 2.0)
+        track.block(1.0, 4.0, 3.0, 9.0, .0, 2.0)
+        track.block(-4.0, 4.0, 9.0, 10.0, .0, 2.0)
+        (track.motion(drive).velocity.z < .8) shouldBe true
+    }
+
+    "the bike must have support at the end of this tick before a two-block step" {
+        for (start in listOf(-.97, -1.47)) {
+            val track = ContactTrack(RoadVehicle.DUCATI, RoadDrive(0f, -.5 - start))
+            track.at.z = start
+            track.floorEnds(-1.0)
+            track.block(-5.0, 5.0, .0, 5.0, .0, 2.0)
+            track.straightClear() shouldBe false
+        }
+    }
+
+    "a higher setting does not reject a lower step with enough space under a roof" {
+        for (vehicle in RoadVehicle.entries) for (limit in listOf(2.0, 4.0)) {
+            val track = ContactTrack(vehicle, RoadDrive(0f, .8), limit)
+            val height = if (vehicle == RoadVehicle.DUCATI) 1.5 else 2.0
+            track.frontWall(top = 64.0 + height)
+            track.block(-5.0, 5.0, track.nose + .001, 10.0, 4.0, 5.0)
+            track.straightClear() shouldBe true
+        }
+    }
+
+    "Vesta can park and board again just before the carrier reaches a broad two-block step" {
+        for (yaw in listOf(0f, 180f)) {
+            val track = ContactTrack(RoadVehicle.VESTA, RoadDrive(yaw))
+            track.at.yaw = yaw
+            track.at.z = -.24
+            track.block(-10.0, 10.0, .0, 10.0, .0, 2.0)
+            val exit = checkNotNull(track.boarding())
+            exit.y shouldBe track.at.y
+            (exit.z < -2.18 && exit.z >= -3.25) shouldBe true
+            track.at.z = exit.z
+            track.boarding() shouldBe track.at
+        }
+    }
+
+    "a long parking correction never goes through a wall or over missing ground" {
+        for (gap in listOf(true, false)) {
+            val track = ContactTrack(RoadVehicle.VESTA, RoadDrive(0f))
+            track.at.z = -.24
+            track.block(-10.0, 10.0, .0, 10.0, .0, 2.0)
+            if (gap) {
+                track.floorEnds(-2.0)
+                track.block(-10.0, 10.0, -1.0, 0.0, -1.0, .0)
+            } else {
+                track.block(-10.0, 10.0, -1.5, -1.0, .0, 2.0)
+            }
+            track.boarding() shouldBe null
+        }
+    }
+
+    "higher road settings apply the selected limit to both the front and back of the vehicle" {
+        for (type in RoadVehicle.entries) for (limit in listOf(2.0, 3.0, 4.0)) {
+            for (height in listOf(1.5, limit, limit + .0625)) for (forward in listOf(true, false)) {
+                val drive = if (forward) RoadDrive(0f, .8) else RoadDrive(180f, -.32)
+                val track = ContactTrack(type, drive, limit)
+                track.frontWall(top = 64.0 + height)
+                withClue("$type $drive limit $limit obstacle $height") {
+                    (track.motion(drive).velocity.z > .1) shouldBe (height <= limit)
+                }
+            }
+        }
+    }
+
+    "a roof over the driver or a gap above a step must not be mistaken for a higher landing" {
+        for (type in RoadVehicle.entries) for (limit in listOf(2.0, 4.0)) for (aboveRider in listOf(true, false)) {
+            val drive = RoadDrive(0f, .8)
+            val track = ContactTrack(type, drive, limit)
+            track.frontWall(top = 66.0)
+            if (aboveRider) track.block(-1.0, 1.0, -.5, .5, 3.0, 4.0)
+            else track.block(-8.0, 8.0, track.nose + .001, 12.0, 3.0, 4.0)
+            withClue("$type $limit above rider $aboveRider") {
+                (track.motion(drive).velocity.z < .01) shouldBe true
             }
         }
     }
@@ -844,8 +1018,8 @@ class RoadContactTest : StringSpec({
 })
 
 /** Re-run the actual three clearance checks after every carrier step, including the asymmetric driver seat. */
-private class ContactTrack(type: RoadVehicle, var drive: RoadDrive) {
-    private val geometry = RoadGeometry(type)
+private class ContactTrack(type: RoadVehicle, var drive: RoadDrive, height: Double = 2.0) {
+    private val geometry = RoadGeometry(type).also { it.stepHeight = height }
     private var radius = 500.0
     private var unloaded = false
     // Keep this long-running physics fixture stateless between probes. A recording
@@ -899,6 +1073,13 @@ private class ContactTrack(type: RoadVehicle, var drive: RoadDrive) {
     fun road(min: Double, max: Double = 100.0) {
         ground = BoundingBox(min, 63.0, -100.0, max, 64.0, 100.0)
     }
+
+    fun floorEnds(z: Double) {
+        ground = BoundingBox(-100.0, 63.0, -100.0, 100.0, 64.0, z)
+    }
+
+    fun straightClear() = geometry.fitsSweep(at, drive.yaw, at.clone().add(0.0, 0.0, drive.speed), drive.yaw)
+    fun boarding() = geometry.boardingSpot(at)
 
     val nose get() = start.maxOf { it.maxZ }
 

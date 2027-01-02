@@ -112,10 +112,11 @@ internal fun runtimeSettings(
     profile: MountProfile,
 ): MountRuntimeSettings {
     val level = mount.level(profile.level)
+    val tuning = config.tuning.forMount(mount)
     val sizeMultiplier = mount.effectiveSizeOption(profile.selectedSizeId, profile.level, profile.ownedSizeIds)?.multiplier ?: 1.0
     return MountRuntimeSettings(
-        speed = config.tuning.speed(level.speed, profile.selectedSpeedPercentage),
-        walkingStepHeight = config.tuning.stepHeight(profile.level, profile.selectedStepHeightHundredths),
+        speed = tuning.speed(level.speed, profile.selectedSpeedPercentage),
+        walkingStepHeight = tuning.stepHeight(profile.level, profile.selectedStepHeightHundredths),
         handlingMultiplier = level.handlingMultiplier,
         sprintMultiplier = level.sprintMultiplier,
         scaleMultiplier = level.scaleMultiplier * sizeMultiplier,
